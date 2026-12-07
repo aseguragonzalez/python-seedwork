@@ -7,8 +7,8 @@ name: PR Title Lint
 # with the commit-msg hook's allowed types in .pre-commit-config.yaml.
 
 on:
-  pull_request_target:
-    types: [opened, edited, synchronize]
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
 
 permissions:
   pull-requests: read
