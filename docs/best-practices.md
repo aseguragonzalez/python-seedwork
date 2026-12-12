@@ -294,7 +294,11 @@ Two outbound ports at the application layer manage **eventual side effects**:
 
 #### Do
 
-- Call `IntegrationEventPublisher.publish` and `TaskScheduler.schedule` from domain event handlers — never from the domain layer or the command handler.
+- Write integration events and tasks to the outbox inside the command's transaction. Nothing is promoted automatically: a domain event leaves the module only when a handler translates it.
+- When the command changes an aggregate, the domain event handler that reacts to that aggregate's domain event publishes the integration event or schedules the task.
+- When the command changes no aggregate (a stateless request such as sending a password reset email, an erasure that deletes the aggregate, a fan-out that splits work into tasks), the command handler publishes or schedules directly.
+- Route every side effect outside the database through a background task, so it happens only after commit.
+- Never call either port from the domain layer.
 
 #### Don't
 
@@ -424,7 +428,7 @@ A domain event is an **in-process fact within the same bounded context**.
 | **Scope** | In-process, same bounded context |
 | **Consistency** | Strong — synchronous, within the same transaction |
 | **Delivery** | Guaranteed — in-process method call |
-| **Audience** | Other aggregates within the same bounded context |
+| **Audience** | Handlers in the same module (bounded context) |
 
 #### Key points
 
@@ -432,7 +436,8 @@ A domain event is an **in-process fact within the same bounded context**.
 - Handlers run within the same transaction as the command — if the transaction rolls back, their effects are not persisted.
 - The `DomainEventPublishingRepository` decorator publishes events automatically after `save`. Handlers are unaware of the publishing mechanism.
 - The deferred bus (`DeferredDomainEventBus`) buffers events and dispatches them after the command handler completes but before the transaction commits. Idempotent by event ID — saving the same aggregate twice in one transaction does not duplicate events. The buffer is isolated per `contextvars` context, so one `DeferredDomainEventBus` instance is safe to share across concurrent invocations (e.g. a process-level singleton in a serverless function).
-- A domain event handler may save another aggregate of the same context. Today the events that save raises are not dispatched in the same command; see `DeferredDomainEventBus` in the component reference (#139).
+- A domain event handler may load and change another aggregate of the same module, in the same transaction. To reach another module, it publishes an integration event; it never changes another module's aggregate.
+- The aggregates it saves raise further domain events. Today `DeferredDomainEventBus` does not dispatch them in the same command (see the component reference); dispatching them in further rounds is tracked in #139.
 
 #### Do
 
@@ -465,7 +470,7 @@ An integration event is a **public notification that something relevant happened
 
 #### Do
 
-- Publish integration events from domain event handlers (reacting to a domain fact).
+- Publish integration events from the domain event handler that reacts to the changed aggregate, or from the command handler when the command changes no aggregate (see 3.4).
 - Version integration events from day one. Even `v1` is a version.
 - Include the `correlation_id` of the execution context (set at the entry point) and the triggering domain event's `id` as `causation_id`.
 
@@ -515,11 +520,14 @@ Did something meaningful happen in the domain?
     │
     ├── Does another bounded context need to know?
     │   └── YES → Also publish an Integration Event
-    │              (from a DomainEventHandler)
+    │              (from the DomainEventHandler)
     │
     └── Does work need to happen asynchronously within this service?
         └── YES → Schedule a Background Task
-                   (from a DomainEventHandler)
+                   (from the DomainEventHandler)
+
+No aggregate changed (stateless request, erasure, fan-out)?
+└── The command handler publishes or schedules directly (see 3.4)
 ```
 
 #### Concrete examples

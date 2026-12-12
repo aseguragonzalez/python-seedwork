@@ -24,7 +24,7 @@
 | Frozen dataclass for immutability (VOs, Commands, Queries, Aggregates, Entities, ...) | `@dataclass` without `frozen=True` |
 | `validate()` (domain) / `__post_init__` (commands, queries) for validation | Dedicated validator classes or external validation layers |
 | `T_co` / `T_contra` variance suffixes | Plain `T` for covariant/contravariant TypeVars |
-| Publish integration events from `DomainEventHandler` | Publish integration events from aggregate |
+| Publish integration events from the `DomainEventHandler` that reacts to the changed aggregate | Publish integration events from the aggregate |
 
 ---
 
@@ -528,7 +528,7 @@ class AccountOpenedIntegrationEventHandler(IntegrationEventHandler[AccountOpened
 
 #### Don't
 
-- Publish from the aggregate or the command handler — always publish from `DomainEventHandler`.
+- Publish from the aggregate or a repository. Publish from the command handler only when the command changes no aggregate (see "Who publishes and schedules" below).
 - Omit `correlation_id`.
 - Mutate an existing integration event schema — introduce a new version instead.
 
@@ -583,11 +583,12 @@ class SendWelcomeEmailTaskHandler(TaskHandler[SendWelcomeEmailTask]):
 #### Do
 
 - Design handlers **idempotent** — the task runner may deliver more than once.
-- Schedule from a `DomainEventHandler` via `await task_scheduler.schedule(task)`.
+- Schedule with `await task_scheduler.schedule(task)` from the `DomainEventHandler` that reacts to the changed aggregate (see "Who publishes and schedules" below).
+- Put every side effect outside the database (email, webhook, external API) in a task, so it happens only after commit.
 
 #### Don't
 
-- Schedule tasks from the aggregate or the command handler.
+- Schedule tasks from the aggregate or a repository, or from the command handler when the command changes an aggregate.
 - Omit `correlation_id`.
 - Use background tasks to communicate with other services — use integration events for that.
 
@@ -621,7 +622,7 @@ correlation_id.set(incoming_correlation_id or str(uuid4()))
 
 ### DomainEventHandler
 
-A `DomainEventHandler` reacts to a domain event inside the same transaction. It is the only place where integration events are published and background tasks are scheduled — never from the aggregate or the command handler.
+A `DomainEventHandler` reacts to a domain event inside the same transaction.
 
 ```python
 from seedwork.application import DomainEventHandler
@@ -648,12 +649,26 @@ class AccountOpenedDomainEventHandler(DomainEventHandler[AccountOpened]):
 
 - Runs after the command handler, inside the transaction when `with_transaction` is declared before `with_domain_event_coordination` (dispatched by `DomainEventBus.dispatch()`).
 - With the outbox implementations (`OutboxIntegrationEventPublisher`, `OutboxTaskScheduler`) whose repositories write through the unit of work's session, `publish()` and `schedule()` write to the outbox inside the current transaction — actual delivery is eventual.
-- It may load and save another aggregate of the same bounded context through its repository (a reaction inside the same transaction). Today the events that save raises are not dispatched in the same command: `DeferredDomainEventBus.dispatch()` delivers only the events buffered when it started, so they wait for the next command in that context (#139).
 - `_correlation_id.get()` reads from the ambient ContextVar — set once per operation at the entry point.
+
+#### Who publishes and schedules
+
+Integration events and background tasks are always written to the outbox inside the command's transaction. Nothing is promoted automatically: a domain event leaves the module (bounded context) only when a handler translates it into an integration event.
+
+- When the command changes an aggregate, the domain event handler that reacts to that aggregate's domain event publishes the integration event or schedules the task.
+- When the command changes no aggregate (a stateless request such as sending a password reset email, an erasure that deletes the aggregate, a fan-out that splits work into tasks), the command handler publishes or schedules directly.
+- Side effects outside the database always go through a background task, so they happen only after commit.
+
+#### Other aggregates
+
+- A domain event handler may load and change another aggregate of the same module, in the same transaction, through that aggregate's repository.
+- To reach another module, publish an integration event; never change another module's aggregate.
+- The aggregates it saves raise further domain events. The current `DeferredDomainEventBus.dispatch()` delivers only the events buffered when it started, so those wait for the next command in that context; dispatching them in further rounds within the same command is tracked in #139.
 
 #### Don't
 
-- Publish integration events or schedule tasks anywhere else — not from the command handler, the aggregate or a repository.
+- Change an aggregate of another module — publish an integration event instead.
+- Publish or schedule from the aggregate or a repository.
 - Read `correlation_id` from the domain event — it does not carry it.
 
 ---

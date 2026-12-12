@@ -273,7 +273,7 @@ The outbox record is marked `delivered` once the task queue broker **confirms th
 
 Use Strategy B when you need features the simple polling loop cannot provide: advanced scheduling, priority queues, rate limiting, concurrency controls, or worker autoscaling.
 
-> Do not bypass the outbox by publishing tasks directly into the queue from a domain event handler. The atomicity guarantee is lost if the service crashes after publishing but before committing the transaction.
+> Do not bypass the outbox by publishing tasks directly into the queue from a handler. The atomicity guarantee is lost if the service crashes after publishing but before committing the transaction.
 
 #### Do
 

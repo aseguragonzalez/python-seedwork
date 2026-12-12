@@ -107,7 +107,7 @@ class MoneyDeposited(BaseDomainEvent[MoneyDepositedPayload]):
 - `BaseBackgroundTask[TPayload]` — frozen, keyword-only dataclass implementation of the same shape. `type`, `payload`, `correlation_id` are required; `id` defaults to a UUID; `causation_id`/`metadata` default to `None`.
 - `TaskScheduler` — Protocol. `schedule(self, task: BackgroundTask[Any]) -> None` (async).
 - `TaskHandler[TTask]` — Protocol. `handle(self, task: TTask) -> None` (async).
-- Use for fire-and-forget side effects (e.g. sending an email) triggered from a domain event handler, dispatched through a `TaskScheduler` rather than performed inline.
+- Use for side effects outside the database (e.g. sending an email), scheduled through a `TaskScheduler` inside the command's transaction rather than performed inline, so they happen only after commit. Scheduled by the domain event handler that reacts to the changed aggregate, or by the command handler when the command changes no aggregate.
 
 ### `ValidationErrorDetail` / `ValidationErrors`
 
