@@ -469,7 +469,6 @@ An Integration Event communicates a meaningful business fact from this bounded c
 ```python
 from __future__ import annotations
 from typing import TYPE_CHECKING, ClassVar, TypedDict
-from uuid import uuid4
 
 from seedwork.application.integration_events import BaseIntegrationEvent
 from .request_context import correlation_id as _correlation_id
@@ -499,7 +498,7 @@ class AccountOpenedIntegrationEvent(BaseIntegrationEvent[AccountOpenedIntegratio
                 "initial_balance": event.payload.initial_balance,
                 "currency": event.payload.currency,
             },
-            correlation_id=_correlation_id.get(str(uuid4())),  # from execution context
+            correlation_id=_correlation_id.get(),  # set once by the entry point
             causation_id=event.id,                              # domain event that caused this
         )
 ```
@@ -544,7 +543,6 @@ A Background Task defers work that must happen eventually but does not need to c
 ```python
 from __future__ import annotations
 from typing import TYPE_CHECKING, ClassVar, TypedDict
-from uuid import uuid4
 
 from seedwork.application.background_tasks import BaseBackgroundTask, TaskHandler
 from .request_context import correlation_id as _correlation_id
@@ -558,14 +556,14 @@ class SendWelcomeEmailTaskPayload(TypedDict):
 
 
 class SendWelcomeEmailTask(BaseBackgroundTask[SendWelcomeEmailTaskPayload]):
-    TYPE: ClassVar[str] = "bank_account.send_welcome_email"
+    TYPE: ClassVar[str] = "bank-account.send-welcome-email"
 
     @classmethod
     def from_domain_event(cls, event: AccountOpened) -> SendWelcomeEmailTask:
         return cls(
             type=cls.TYPE,
             payload={"account_id": event.aggregate_id},
-            correlation_id=_correlation_id.get(str(uuid4())),
+            correlation_id=_correlation_id.get(),
             causation_id=event.id,
         )
 
@@ -578,7 +576,7 @@ class SendWelcomeEmailTaskHandler(TaskHandler[SendWelcomeEmailTask]):
 
 #### Key points
 
-- Named imperative + `Task` (an instruction, not a fact). `TYPE` is the routing discriminator, namespaced by the bounded context: `<context>.<imperative_snake_case>` (`bank_account.send_welcome_email`).
+- Named imperative + `Task` (an instruction, not a fact). `TYPE` is the routing discriminator, namespaced by the bounded context: `<context>.<imperative-kebab-case>` (`bank-account.send-welcome-email`).
 - `correlation_id` from execution context — not from the domain event.
 - `causation_id` = `event.id` (the domain event that triggered this).
 
@@ -600,21 +598,19 @@ class SendWelcomeEmailTaskHandler(TaskHandler[SendWelcomeEmailTask]):
 `correlation_id` is a cross-cutting tracing concern set at the entry point. The `Command` does **not** carry it.
 
 ```python
-# shared module, e.g. request_context.py
+# application/request_context.py
 from contextvars import ContextVar
-from uuid import uuid4
 
-correlation_id: ContextVar[str] = ContextVar("correlation_id", default="")
+correlation_id: ContextVar[str] = ContextVar("correlation_id")  # no default
 
-# Entry point (API controller, subscriber)
-def set_correlation_id(incoming_id: str | None = None) -> None:
-    correlation_id.set(incoming_id or str(uuid4()))
+# Entry point (API controller, subscriber, worker, cron), once per operation
+correlation_id.set(incoming_correlation_id or str(uuid4()))
 ```
 
 #### Key points
 
-- `contextvars.ContextVar` propagates automatically through asyncio tasks — no explicit parameter threading needed.
-- Set once per request at the entry point; read anywhere via `correlation_id.get()`.
+- `contextvars.ContextVar` propagates automatically into the asyncio tasks created after it is set — no explicit parameter threading needed.
+- The entry point generates or adopts the ID once per operation; everything else reads it with `correlation_id.get()`, without a fallback. A `default` or a `get(str(uuid4()))` fallback would give each event and task of one chain a different ID; with no default, a missing entry-point `set()` raises `LookupError` instead.
 
 #### Don't
 
@@ -652,12 +648,12 @@ class AccountOpenedDomainEventHandler(DomainEventHandler[AccountOpened]):
 
 - Runs after the command handler, inside the transaction when `with_transaction` is declared before `with_domain_event_coordination` (dispatched by `DomainEventBus.dispatch()`).
 - With the outbox implementations (`OutboxIntegrationEventPublisher`, `OutboxTaskScheduler`) whose repositories write through the unit of work's session, `publish()` and `schedule()` write to the outbox inside the current transaction — actual delivery is eventual.
-- Events raised while handlers run (a handler that saves an aggregate) are not dispatched in the same command: `DeferredDomainEventBus.dispatch()` delivers only the events buffered when it started.
-- `_correlation_id.get()` reads from the ambient ContextVar — set once per request at the entry point.
+- It may load and save another aggregate of the same bounded context through its repository (a reaction inside the same transaction). Today the events that save raises are not dispatched in the same command: `DeferredDomainEventBus.dispatch()` delivers only the events buffered when it started, so they wait for the next command in that context (#139).
+- `_correlation_id.get()` reads from the ambient ContextVar — set once per operation at the entry point.
 
 #### Don't
 
-- Inject a repository into a `DomainEventHandler` — it must not load or save aggregates.
+- Publish integration events or schedule tasks anywhere else — not from the command handler, the aggregate or a repository.
 - Read `correlation_id` from the domain event — it does not carry it.
 
 ---
@@ -771,7 +767,7 @@ assert len(scheduler.scheduled) == 0  # tasks were consumed
 | Query Handler | Noun phrase + `Handler` | `GetBalanceHandler` |
 | Domain Event Handler | Noun phrase + `DomainEventHandler` | `AccountOpenedDomainEventHandler` |
 | Background Task | Imperative + `Task` | `SendWelcomeEmailTask` |
-| Background Task type | `<context>.<imperative_snake_case>` | `bank_account.send_welcome_email` |
+| Background Task type | `<context>.<imperative-kebab-case>` | `bank-account.send-welcome-email` |
 | Integration Event type | `<context>.<past_tense_snake_case>` | `bank_account.account_opened` |
 | Background Task Payload | Imperative + `TaskPayload` suffix | `SendWelcomeEmailTaskPayload` |
 | Task Handler | Imperative + `TaskHandler` | `SendWelcomeEmailTaskHandler` |

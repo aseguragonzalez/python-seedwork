@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import pytest
 from bank_account.application.withdraw_money.withdraw_money_command import WithdrawMoneyCommand
 from bank_account.application.withdraw_money.withdraw_money_handler import WithdrawMoneyHandler

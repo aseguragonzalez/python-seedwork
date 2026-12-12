@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from bank_account.application.open_account.open_account_command import OpenAccountCommand
 from bank_account.domain.bank_account import BankAccount
 from bank_account.domain.bank_account_id import BankAccountId

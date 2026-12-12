@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from seedwork.domain.domain_error import DomainError
 
 

@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from dataclasses import dataclass
 
 from bank_account.application.get_balance.balance_response import BalanceResponse

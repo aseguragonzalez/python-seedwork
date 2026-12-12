@@ -84,6 +84,15 @@ line-length = 100
 select = ["E", "F", "I", "UP", "B", "SIM", "ANN"]
 ignore = ["ANN401"]  # Any is necessary at generic boundaries (e.g. _evolve **changes)
 
+# docs/coding-standards.md asks consumer code for `from __future__ import annotations` in every
+# module; the example is consumer code, so it is enforced there only.
+[tool.ruff.lint.isort]
+required-imports = ["from __future__ import annotations"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/**" = ["I002"]
+"tests/**" = ["I002"]
+
 
 [tool.pyright]
 pythonVersion = "3.12"

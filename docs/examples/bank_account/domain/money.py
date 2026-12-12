@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from dataclasses import dataclass
 
 from bank_account.domain.errors.empty_currency_error import EmptyCurrencyError

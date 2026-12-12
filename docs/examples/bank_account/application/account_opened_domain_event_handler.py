@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from bank_account.application.account_opened_integration_event import AccountOpenedIntegrationEvent
 from bank_account.application.send_welcome_email.send_welcome_email_task import SendWelcomeEmailTask
 from bank_account.domain.events.account_opened import AccountOpened

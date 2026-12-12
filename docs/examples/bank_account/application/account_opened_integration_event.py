@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar, TypedDict
-from uuid import uuid4
 
 from bank_account.application.request_context import correlation_id as _correlation_id
 
@@ -32,6 +31,6 @@ class AccountOpenedIntegrationEvent(BaseIntegrationEvent[AccountOpenedIntegratio
                 "initial_balance": event.payload.initial_balance,
                 "currency": event.payload.currency,
             },
-            correlation_id=_correlation_id.get(str(uuid4())),
+            correlation_id=_correlation_id.get(),
             causation_id=event.id,
         )

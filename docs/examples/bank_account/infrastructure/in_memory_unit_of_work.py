@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from collections.abc import Callable
 from contextvars import ContextVar
 from types import TracebackType

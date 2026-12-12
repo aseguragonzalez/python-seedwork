@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import pytest
 from bank_account.application.open_account.open_account_command import OpenAccountCommand
 from bank_account.application.open_account.open_account_handler import OpenAccountHandler

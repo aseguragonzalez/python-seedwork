@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import pytest
 from bank_account.application.deposit_money.deposit_money_command import DepositMoneyCommand
 from bank_account.application.deposit_money.deposit_money_handler import DepositMoneyHandler

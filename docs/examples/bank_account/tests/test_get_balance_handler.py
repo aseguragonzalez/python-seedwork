@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import pytest
 from bank_account.application.get_balance.balance_response import BalanceResponse
 from bank_account.application.get_balance.get_balance_handler import GetBalanceHandler

@@ -432,7 +432,7 @@ A domain event is an **in-process fact within the same bounded context**.
 - Handlers run within the same transaction as the command — if the transaction rolls back, their effects are not persisted.
 - The `DomainEventPublishingRepository` decorator publishes events automatically after `save`. Handlers are unaware of the publishing mechanism.
 - The deferred bus (`DeferredDomainEventBus`) buffers events and dispatches them after the command handler completes but before the transaction commits. Idempotent by event ID — saving the same aggregate twice in one transaction does not duplicate events. The buffer is isolated per `contextvars` context, so one `DeferredDomainEventBus` instance is safe to share across concurrent invocations (e.g. a process-level singleton in a serverless function).
-- Events raised by a domain event handler (one that saves another aggregate) are not dispatched in the same command; see `DeferredDomainEventBus` in the component reference.
+- A domain event handler may save another aggregate of the same context. Today the events that save raises are not dispatched in the same command; see `DeferredDomainEventBus` in the component reference (#139).
 
 #### Do
 
@@ -537,7 +537,7 @@ Did something meaningful happen in the domain?
 
 ### 4.5 Cross-cutting Concerns
 
-**Naming** — all three use business language that a non-technical stakeholder understands without explanation. Domain and integration events are facts, so they use the past tense (`AccountOpened`); a background task is an instruction to do work, so it is imperative (`SendWelcomeEmailTask`, type `bank_account.send_welcome_email`).
+**Naming** — all three use business language that a non-technical stakeholder understands without explanation. Domain and integration events are facts, so they use the past tense (`AccountOpened`); a background task is an instruction to do work, so it is imperative (`SendWelcomeEmailTask`, type `bank-account.send-welcome-email`).
 
 **Idempotency** — at-least-once delivery is the default. Every domain event handler, integration event consumer, and task handler must handle duplicates. Use the event/task `id` as the deduplication key.
 

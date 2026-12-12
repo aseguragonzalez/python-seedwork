@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from bank_account.application.account_opened_domain_event_handler import (
     AccountOpenedDomainEventHandler,
 )

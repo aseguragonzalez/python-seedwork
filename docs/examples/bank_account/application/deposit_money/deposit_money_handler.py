@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from bank_account.application.deposit_money.deposit_money_command import DepositMoneyCommand
 from bank_account.domain.bank_account_id import BankAccountId
 from bank_account.domain.bank_account_repository import BankAccountRepository

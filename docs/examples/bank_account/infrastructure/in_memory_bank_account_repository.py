@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from bank_account.application.get_balance.balance_response import BalanceResponse
 from bank_account.application.get_balance.bank_account_read_repository import (
     BankAccountReadRepository,
