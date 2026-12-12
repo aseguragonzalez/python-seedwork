@@ -3,7 +3,8 @@ from dataclasses import FrozenInstanceError
 import pytest
 from bank_account.domain.bank_account import BankAccount
 from bank_account.domain.bank_account_id import BankAccountId
-from bank_account.domain.errors import CurrencyMismatchError, InsufficientFundsError
+from bank_account.domain.errors.currency_mismatch_error import CurrencyMismatchError
+from bank_account.domain.errors.insufficient_funds_error import InsufficientFundsError
 from bank_account.domain.events.account_opened import AccountOpened
 from bank_account.domain.money import Money
 from bank_account.domain.user_id import UserId

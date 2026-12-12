@@ -27,6 +27,7 @@ Domain ← Application ← Infrastructure
 
 - Import infrastructure types from application or domain.
 - Let framework annotations or database types leak into domain objects.
+- Re-export a layer's modules from its `__init__.py`. It imports every module it names whenever any one of them is imported; import from the defining module instead. (A library's public API packages, such as `seedwork` and `seedwork.testing`, are its exports, not layer re-exports.)
 
 ---
 
@@ -253,7 +254,7 @@ The Unit of Work defines the **transaction boundary** for a command execution.
 #### Key points
 
 - Wraps the entire command handler execution: aggregate load, domain method call, save, domain event dispatch — all inside one transaction.
-- On commit: all changes persist and domain event handlers execute.
+- Domain event handlers execute before the commit, inside the transaction; on commit all changes persist, theirs included.
 - On rollback: no state persisted, no events published.
 - If the command handler raises `DomainError`, the bus converts it to `Result.failed()`, domain events are discarded, and the transaction rolls back — any write the handler made before the rejection is not persisted. The caller still receives the failed `Result`, not an exception.
 - The transaction boundary is the command. Never let a transaction span multiple commands.
@@ -293,7 +294,7 @@ Two outbound ports at the application layer manage **eventual side effects**:
 
 #### Do
 
-- Call `IntegrationEventPublisher.publish` and `TaskScheduler.schedule` from command handlers or domain event handlers — never from the domain layer.
+- Call `IntegrationEventPublisher.publish` and `TaskScheduler.schedule` from domain event handlers — never from the domain layer or the command handler.
 
 #### Don't
 
@@ -366,7 +367,7 @@ sequenceDiagram
     participant IEP as IntegrationEventPublisher
     participant TS as TaskScheduler
 
-    Note over API: create command<br/>(domain values validated in __post_init__)
+    Note over API: create command<br/>(input shape checked in __post_init__)
     API->>Bus: dispatch(command)
     Note over Bus: 1. begin transaction
     Bus->>Handler: handle(command)
@@ -399,7 +400,7 @@ sequenceDiagram
     participant Handler as QueryHandler
     participant ReadRepo as ReadRepository
 
-    Note over API: create query<br/>(domain values validated in __post_init__)
+    Note over API: create query<br/>(input shape checked in __post_init__)
     API->>Bus: ask(query)
     Bus->>Handler: handle(query)
     Handler->>ReadRepo: find projection
@@ -431,6 +432,7 @@ A domain event is an **in-process fact within the same bounded context**.
 - Handlers run within the same transaction as the command — if the transaction rolls back, their effects are not persisted.
 - The `DomainEventPublishingRepository` decorator publishes events automatically after `save`. Handlers are unaware of the publishing mechanism.
 - The deferred bus (`DeferredDomainEventBus`) buffers events and dispatches them after the command handler completes but before the transaction commits. Idempotent by event ID — saving the same aggregate twice in one transaction does not duplicate events. The buffer is isolated per `contextvars` context, so one `DeferredDomainEventBus` instance is safe to share across concurrent invocations (e.g. a process-level singleton in a serverless function).
+- Events raised by a domain event handler (one that saves another aggregate) are not dispatched in the same command; see `DeferredDomainEventBus` in the component reference.
 
 #### Do
 
@@ -465,7 +467,7 @@ An integration event is a **public notification that something relevant happened
 
 - Publish integration events from domain event handlers (reacting to a domain fact).
 - Version integration events from day one. Even `v1` is a version.
-- Include `correlation_id` from the originating command.
+- Include the `correlation_id` of the execution context (set at the entry point) and the triggering domain event's `id` as `causation_id`.
 
 #### Don't
 
@@ -535,11 +537,11 @@ Did something meaningful happen in the domain?
 
 ### 4.5 Cross-cutting Concerns
 
-**Naming** — all three use past tense and business language. The name must be meaningful to a non-technical stakeholder without explanation.
+**Naming** — all three use business language that a non-technical stakeholder understands without explanation. Domain and integration events are facts, so they use the past tense (`AccountOpened`); a background task is an instruction to do work, so it is imperative (`SendWelcomeEmailTask`, type `bank_account.send_welcome_email`).
 
 **Idempotency** — at-least-once delivery is the default. Every domain event handler, integration event consumer, and task handler must handle duplicates. Use the event/task `id` as the deduplication key.
 
-**Traceability** — propagate `correlation_id` from the originating command through every downstream event and task. Use `causation_id` to record the ID of the event or command that directly caused this one. These two fields are what make distributed traces reconstructable.
+**Traceability** — the entry point sets `correlation_id` in the execution context, and every integration event and task created in that chain reads it from there (commands and domain events carry no tracing fields). Use `causation_id` to record the `id` of the event or task that directly caused this one. These two fields are what make distributed traces reconstructable.
 
 ---
 

@@ -1,6 +1,9 @@
+import pytest
 from bank_account.application.get_balance.balance_response import BalanceResponse
 from bank_account.application.get_balance.get_balance_handler import GetBalanceHandler
 from bank_account.application.get_balance.get_balance_query import GetBalanceQuery
+
+from seedwork.application.validation_errors import ValidationErrors
 
 
 class InMemoryBankAccountReadRepository:
@@ -23,3 +26,8 @@ async def test_get_balance_returns_none_when_account_not_found() -> None:
     repo = InMemoryBankAccountReadRepository({})
     result = await GetBalanceHandler(repo).handle(GetBalanceQuery(account_id="acc-1"))
     assert result is None
+
+
+def test_get_balance_query_rejects_empty_account_id() -> None:
+    with pytest.raises(ValidationErrors):
+        GetBalanceQuery(account_id="")

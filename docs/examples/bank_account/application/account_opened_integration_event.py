@@ -19,7 +19,7 @@ class AccountOpenedIntegrationEventPayload(TypedDict):
 
 class AccountOpenedIntegrationEvent(BaseIntegrationEvent[AccountOpenedIntegrationEventPayload]):
     TYPE: ClassVar[str] = "bank_account.account_opened"
-    VERSION: ClassVar[str] = "1.0"
+    VERSION: ClassVar[str] = "1"
 
     @classmethod
     def from_domain_event(cls, event: AccountOpened) -> AccountOpenedIntegrationEvent:

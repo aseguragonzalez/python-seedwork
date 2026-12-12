@@ -16,7 +16,7 @@ class SendWelcomeEmailTaskPayload(TypedDict):
 
 
 class SendWelcomeEmailTask(BaseBackgroundTask[SendWelcomeEmailTaskPayload]):
-    TYPE: ClassVar[str] = "send_welcome_email"
+    TYPE: ClassVar[str] = "bank_account.send_welcome_email"
 
     @classmethod
     def from_domain_event(cls, event: AccountOpened) -> SendWelcomeEmailTask:

@@ -75,14 +75,15 @@ The API is the **synchronous HTTP entry point**. Its only responsibility is to t
 #### Key points
 
 - Stateless. No business logic, no domain knowledge.
-- Commands and Queries are plain frozen dataclasses. Domain value validation is enforced in `__post_init__` of Value Objects and Entities — controllers do not validate.
+- Commands and Queries are frozen dataclasses that check their input shape in `__post_init__` (raising `ValidationErrors`); domain rules are enforced by value objects and entities in `validate()`. Controllers do not validate.
+- Building a command or query can raise `ValidationErrors` — before the bus, so the controller maps it (→ 400).
 - Dispatches to `CommandBus` for writes (returns `Result`) and `QueryBus` for reads (returns `TResult | None`).
 - Maps `Result.failed` → 4xx. Maps `None` → 404. Infrastructure exceptions → 5xx via a global error handler.
 
 #### Do
 
 - Keep controllers thin: parse → dispatch → map response.
-- Let the bus stack handle validation, transactions, and domain event coordination.
+- Let the bus stack handle transactions and domain event coordination.
 
 #### Don't
 
@@ -336,7 +337,7 @@ The Unit of Work defines the **transaction boundary for a single command executi
 
 - Actual broker delivery (Publisher process).
 - Background task execution (Worker process).
-- Read operations (`findById`, read repositories) — they participate in the transaction for consistency but do not require it for correctness.
+- Read operations (`find_by_id`, read repositories) — they participate in the transaction for consistency but do not require it for correctness.
 
 #### Do
 
@@ -422,37 +423,45 @@ A single user action can trigger a chain of commands, domain events, integration
 Two fields make the chain reconstructable:
 
 - **`correlation_id`** — the ID of the originating operation (typically the first HTTP request or incoming integration event). Constant throughout the entire chain. Answers: *what user action caused this?*
-- **`causation_id`** — the ID of the direct parent event, command, or task that caused this one. Changes at each step. Answers: *what immediately triggered this?*
+- **`causation_id`** — the `id` of the direct parent: the domain event, incoming integration event or task that caused this one. Changes at each step. Answers: *what immediately triggered this?*
+
+Only `IntegrationEvent` and `BackgroundTask` carry these fields. Commands have no `id` and domain events stay in-process, so neither carries tracing fields: the correlation ID lives in the execution context (a `ContextVar`) for the duration of the operation.
 
 ### 4.2 Propagation Rules
 
 ```text
-HTTP Request (correlation_id = X, causation_id = X)
-  └── Command dispatched
-        └── DomainEvent emitted        (correlation_id = X, causation_id = command.id)
-              └── IntegrationEvent published  (correlation_id = X, causation_id = domainEvent.id)
-                    └── BackgroundTask scheduled  (correlation_id = X, causation_id = domainEvent.id)
+Entry point: HTTP request, incoming integration event, webhook, cron tick
+  sets correlation_id = X in the execution context
+  └── Command dispatched                       (no tracing fields)
+        └── DomainEvent emitted                (id = E; no tracing fields)
+              ├── IntegrationEvent published   (correlation_id = X, causation_id = E)
+              └── BackgroundTask scheduled     (correlation_id = X, causation_id = E)
 ```
 
 #### Rules
 
-- `correlation_id` is **always** inherited from the parent — it never changes within a chain.
-- `causation_id` is the `id` of the immediate parent (the event, command, or task that triggered this one).
-- If there is no parent (e.g. a cron job or a DLQ re-queue), generate a new `correlation_id` and set `causation_id` to the trigger ID.
+- The entry point sets `correlation_id` once: from the incoming request's trace or correlation header, from the incoming integration event's `correlation_id`, or a new ID when there is no parent (a cron tick).
+- Every integration event and task created during the operation reads `correlation_id` from the execution context — it never changes within a chain.
+- `causation_id` is the `id` of the immediate parent: the domain event that a `DomainEventHandler` reacts to, or the incoming event an entry point handles.
+- An integration event built from a domain event reuses its `aggregate_id` and, when the fact's time matters to consumers, its `occurred_at`.
 
-### 4.3 Minimum Recommended Fields
+### 4.3 Fields
 
-Every integration event, background task, and structured log entry should carry:
+What the package's types carry:
 
-| Field | Type | Description |
-|---|---|---|
-| `id` | UUID | Unique identifier of this event/task/log entry |
-| `correlation_id` | UUID | Originating operation identifier |
-| `causation_id` | UUID | Direct parent identifier |
-| `occurred_at` | ISO-8601 | When the fact occurred |
-| `type` | string | Event or task type discriminator |
-| `version` | string | Schema version (`"1"`, `"2"`) |
-| `source` | string | Service that emitted this event |
+| Field | `IntegrationEvent` | `BackgroundTask` | Description |
+|---|---|---|---|
+| `id` | yes | yes | UUID, generated by default; the deduplication key |
+| `type` | yes | yes | Discriminator, namespaced by context (`bank_account.account_opened`) |
+| `version` | yes | — | Schema version (`"1"`, `"2"`) |
+| `occurred_at` | yes | — | When the fact occurred |
+| `aggregate_id` | yes | — | The aggregate the fact is about |
+| `payload` | yes | yes | Serializable data (primitives only) |
+| `correlation_id` | yes | yes | Originating operation |
+| `causation_id` | optional | optional | Direct parent |
+| `metadata` | optional | optional | `dict[str, str]` for anything else (tenant, user, origin) |
+
+There is no `source` field: the `type` namespace names the emitting context, and anything else a consumer needs goes in `metadata`. Structured log entries carry `correlation_id` and `causation_id` as fields too.
 
 #### Do
 

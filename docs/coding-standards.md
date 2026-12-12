@@ -11,7 +11,8 @@
 - Async/await throughout application and infrastructure layers.
 - Type hints everywhere. No `Any` in domain or application code.
 - `Protocol` for ports/contracts. `@dataclass` for data-carrying types.
-- `__post_init__` for validation in all dataclasses (Commands, Queries, Value Objects, and others).
+- Validation at construction: entities, aggregates and value objects override `validate()`, which the base `__post_init__` calls (overriding `__post_init__` would skip it and `Entity`'s null-`id` guard); commands and queries, whose bases have no hook, validate in `__post_init__`.
+- No per-layer `__init__.py` re-exports: import from the module that defines the symbol, and leave `__init__.py` files empty. A re-exporting `__init__.py` imports every module it names whenever any one of them is imported. A library's public API is the exception — this package's `seedwork`, `seedwork.domain`, `seedwork.application`, `seedwork.infrastructure` and `seedwork.testing` are what consumers import.
 
 ---
 
@@ -21,7 +22,7 @@
 |---|---|
 | `Protocol` for ports | `ABC` for ports (use only for base classes with shared logic) |
 | Frozen dataclass for immutability (VOs, Commands, Queries, Aggregates, Entities, ...) | `@dataclass` without `frozen=True` |
-| `__post_init__` for validation | Dedicated validator classes or external validation layers |
+| `validate()` (domain) / `__post_init__` (commands, queries) for validation | Dedicated validator classes or external validation layers |
 | `T_co` / `T_contra` variance suffixes | Plain `T` for covariant/contravariant TypeVars |
 | Publish integration events from `DomainEventHandler` | Publish integration events from aggregate |
 
@@ -120,6 +121,7 @@ from typing import NewType, Self
 
 from seedwork.domain import AggregateRoot
 
+BankAccountId = NewType("BankAccountId", str)
 UserId = NewType("UserId", str)
 
 @dataclass(frozen=True, eq=False, kw_only=True)
@@ -145,6 +147,7 @@ class BankAccount(AggregateRoot[BankAccountId]):
         return self._evolve(balance=new_balance)._record(
             MoneyDeposited.create(
                 amount=amount.amount,
+                currency=amount.currency,
                 aggregate_id=str(self.id),
             )
         )
@@ -154,7 +157,8 @@ class BankAccount(AggregateRoot[BankAccountId]):
 
 - `domain_events` is `tuple[DomainEvent, ...]` (immutable). `_record(*events)` returns a new instance with the events appended.
 - `id` is inherited from `Entity[TId]` — do not re-declare it in the subclass.
-- The `DomainEventPublishingRepository` reads `domain_events` after each `save()`. The `DeferredDomainEventBus` deduplicates by `event.id` — no manual clearing needed.
+- The `DomainEventPublishingRepository` reads `domain_events` after each `save()`. The `DeferredDomainEventBus` deduplicates by `event.id` within one command, so saving the same instance twice doesn't duplicate events.
+- The repository stores the aggregate without its events, and loads it through `reconstitute`. A stored instance that kept them would return them on the next `find_by_id`, and the next `save` would publish them again.
 
 #### Do
 
@@ -211,8 +215,8 @@ AccountOpened.create(
 #### Key points
 
 - Named in past tense: `AccountOpened`, `MoneyDeposited`.
-- Keep payloads minimal — use a frozen payload dataclass with primitive or value object fields.
-- Routing is done with `isinstance` / `type()` — no `type` or `version` fields needed.
+- Keep payloads minimal — use a frozen payload dataclass with primitive fields.
+- Routing is by the event's exact class (`type(event)`) — no `type` or `version` fields needed. A handler subscribed to a base class doesn't receive subclasses.
 
 #### Do
 
@@ -236,7 +240,11 @@ A Repository is a domain port — defined in the domain layer as a `Protocol`, i
 ```python
 from __future__ import annotations
 from typing import Protocol
-from .account import BankAccount
+
+from seedwork.domain import Repository
+
+from bank_account.domain.bank_account import BankAccount
+from bank_account.domain.bank_account_id import BankAccountId
 
 class BankAccountRepository(Repository[BankAccountId, BankAccount], Protocol):
     pass
@@ -258,14 +266,20 @@ class BankAccountRepository(Repository[BankAccountId, BankAccount], Protocol):
 
 ### Domain Errors
 
-Domain errors represent business rule violations — named, typed, and defined in the domain layer. Each distinct invariant gets its own class extending `DomainError`.
+Domain errors represent business rule violations — named, typed, and defined in the domain layer. Each distinct invariant gets its own class extending `DomainError`, in its own module under `domain/errors/`.
 
 ```python
+# domain/errors/insufficient_funds_error.py
 from seedwork.domain import DomainError
 
 class InsufficientFundsError(DomainError):
     def __init__(self) -> None:
         super().__init__("Insufficient funds", "INSUFFICIENT_FUNDS")
+```
+
+```python
+# domain/errors/account_not_found_error.py
+from seedwork.domain import DomainError
 
 class AccountNotFoundError(DomainError):
     def __init__(self, account_id: str) -> None:
@@ -276,7 +290,7 @@ class AccountNotFoundError(DomainError):
 
 - The `code` string is the machine-readable identifier — bake it into `__init__` so call sites only supply domain-specific arguments.
 - The `RegistryCommandBus` catches `DomainError` and wraps it in a failed `Result` automatically — handlers never catch them.
-- Define one subclass per distinct business rule violation.
+- Define one subclass per distinct business rule violation, one module per subclass (`snake_case` of the class name).
 
 #### Don't
 
@@ -289,18 +303,17 @@ class AccountNotFoundError(DomainError):
 
 ### Command and handler
 
-A `Command` expresses an intent to change state — it carries the input data and validates it in `__post_init__`. A `CommandHandler` receives a guaranteed-valid command, loads or creates an aggregate, calls the domain method, and saves. No business logic lives in the handler.
+A `Command` expresses an intent to change state — it carries the input data and checks its shape in `__post_init__`, raising `ValidationErrors`. A `CommandHandler` receives a well-formed command, loads or creates an aggregate, calls the domain method, and saves. No business logic lives in the handler.
 
 ```python
 from __future__ import annotations
 from dataclasses import dataclass
-from seedwork.application import Command, CommandHandler
-from seedwork.domain import DomainError
-
-
-class InvalidInitialBalanceError(DomainError):
-    def __init__(self) -> None:
-        super().__init__("initial_balance must be non-negative", "INVALID_INITIAL_BALANCE")
+from seedwork.application import (
+    Command,
+    CommandHandler,
+    ValidationErrorDetail,
+    ValidationErrors,
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -311,8 +324,18 @@ class OpenAccountCommand(Command):
     currency: str
 
     def __post_init__(self) -> None:
-        if self.initial_balance < 0:
-            raise InvalidInitialBalanceError()
+        # Input shape only; domain rules (a non-negative balance) stay in Money.
+        errors: list[ValidationErrorDetail] = []
+        if not self.account_id:
+            errors.append(
+                ValidationErrorDetail(code="ACCOUNT_ID_REQUIRED", message="account_id is required")
+            )
+        if not self.owner_id:
+            errors.append(
+                ValidationErrorDetail(code="OWNER_ID_REQUIRED", message="owner_id is required")
+            )
+        if errors:
+            raise ValidationErrors(errors)
 
 class OpenAccountHandler(CommandHandler[OpenAccountCommand]):
     def __init__(self, repository: BankAccountRepository) -> None:
@@ -330,7 +353,7 @@ class OpenAccountHandler(CommandHandler[OpenAccountCommand]):
 #### Key points
 
 - The handler's sole responsibility: obtain aggregate (or create new) → call domain method → save. No business logic.
-- `__post_init__` validates the command before the handler runs — the handler receives a guaranteed-valid command.
+- `__post_init__` runs when the entry point builds the command, before the bus: `ValidationErrors` reaches the entry point as an exception, not as a `Result`. Raise `DomainError` from the domain, not from the command — raised there it also bypasses the bus.
 - `handle()` returns `None`. The bus wraps the outcome in `Result.ok()` on success or `Result.failed(errors)` on `DomainError`.
 
 #### Don't
@@ -370,6 +393,7 @@ class GetAccountQueryHandler(QueryHandler[GetAccountQuery, AccountView]):
 #### Key points
 
 - `Query[TResult]` is generic — declare the response type on each query subclass.
+- Validate input in `__post_init__` (raise `ValidationErrors`): the query bus converts no exception, so a `DomainError` from a query handler reaches the caller as an exception.
 - `handle()` returns `T | None` — return `None` for not-found cases.
 - Use a **read repository** (application-layer port) that returns projections, not the domain repository.
 
@@ -420,6 +444,7 @@ command_bus = (
 #### Key points
 
 - Order: `with_transaction` (outermost) → `with_domain_event_coordination` → registry (innermost).
+- Without `with_domain_event_coordination` nothing dispatches the buffered events: domain event handlers never run.
 - `with_domain_event_coordination(event_bus)` calls `dispatch()` on success and `discard()` on failure.
 - `with_transaction(uow)` commits only on `Result.ok()`. A `Result.failed()` (a `DomainError` raised by the handler) or any exception rolls the transaction back, so a rejected command never leaves partial writes.
 
@@ -439,7 +464,7 @@ An Integration Event communicates a meaningful business fact from this bounded c
 
 **Concrete event — use `BaseIntegrationEvent[TPayload]` and a `from_domain_event()` factory:**
 
-`BaseIntegrationEvent` is generic over its `payload` type (`TPayload`, no default). Declare a `TypedDict` (or frozen dataclass) for the payload shape and parametrize the base class with it — this gives typed, autocompletable access to `event.payload.account_id` instead of an untyped `dict[str, Any]`.
+`BaseIntegrationEvent` is generic over its `payload` type (`TPayload`, no default). Declare a `TypedDict` (or frozen dataclass) for the payload shape and parametrize the base class with it — this gives type-checked access to `event.payload["account_id"]` instead of an untyped `dict[str, Any]`.
 
 ```python
 from __future__ import annotations
@@ -461,7 +486,7 @@ class AccountOpenedIntegrationEventPayload(TypedDict):
 
 class AccountOpenedIntegrationEvent(BaseIntegrationEvent[AccountOpenedIntegrationEventPayload]):
     TYPE: ClassVar[str] = "bank_account.account_opened"
-    VERSION: ClassVar[str] = "1.0"
+    VERSION: ClassVar[str] = "1"
 
     @classmethod
     def from_domain_event(cls, event: AccountOpened) -> AccountOpenedIntegrationEvent:
@@ -492,7 +517,7 @@ class AccountOpenedIntegrationEventHandler(IntegrationEventHandler[AccountOpened
 
 #### Key points
 
-- `TYPE` and `VERSION` are class-level constants passed to `BaseIntegrationEvent`.
+- `TYPE` and `VERSION` are class-level constants passed to `BaseIntegrationEvent`. `TYPE` is namespaced by the bounded context (`bank_account.account_opened`); versions are `"1"`, `"2"`.
 - `correlation_id` from execution context (`ContextVar`) — not from the domain event.
 - `causation_id` = `event.id` (the domain event that triggered this).
 - `publish()` takes a `Sequence[IntegrationEvent[Any]]` — pass `[event]` even for a single event.
@@ -512,7 +537,7 @@ class AccountOpenedIntegrationEventHandler(IntegrationEventHandler[AccountOpened
 
 ### Background Tasks
 
-A Background Task defers work that must happen eventually but does not need to complete within the current request — sending emails, triggering webhooks, calling external APIs. Tasks are written to an outbox before the transaction commits, guaranteeing at-least-once execution by a worker even if the process crashes mid-flight.
+A Background Task defers work that must happen eventually but does not need to complete within the current request — sending emails, triggering webhooks, calling external APIs. With `OutboxTaskScheduler`, tasks are written to the outbox before the transaction commits, guaranteeing at-least-once execution by a worker even if the process crashes mid-flight.
 
 `BaseBackgroundTask` is likewise generic over its `payload` type (`TPayload`, no default) — parametrize it the same way as `BaseIntegrationEvent`.
 
@@ -521,7 +546,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, ClassVar, TypedDict
 from uuid import uuid4
 
-from seedwork.application.background_tasks import BaseBackgroundTask
+from seedwork.application.background_tasks import BaseBackgroundTask, TaskHandler
 from .request_context import correlation_id as _correlation_id
 
 if TYPE_CHECKING:
@@ -533,7 +558,7 @@ class SendWelcomeEmailTaskPayload(TypedDict):
 
 
 class SendWelcomeEmailTask(BaseBackgroundTask[SendWelcomeEmailTaskPayload]):
-    TYPE: ClassVar[str] = "send_welcome_email"
+    TYPE: ClassVar[str] = "bank_account.send_welcome_email"
 
     @classmethod
     def from_domain_event(cls, event: AccountOpened) -> SendWelcomeEmailTask:
@@ -553,7 +578,7 @@ class SendWelcomeEmailTaskHandler(TaskHandler[SendWelcomeEmailTask]):
 
 #### Key points
 
-- `TYPE` class attribute as discriminator for routing.
+- Named imperative + `Task` (an instruction, not a fact). `TYPE` is the routing discriminator, namespaced by the bounded context: `<context>.<imperative_snake_case>` (`bank_account.send_welcome_email`).
 - `correlation_id` from execution context — not from the domain event.
 - `causation_id` = `event.id` (the domain event that triggered this).
 
@@ -625,8 +650,9 @@ class AccountOpenedDomainEventHandler(DomainEventHandler[AccountOpened]):
 
 #### Key points
 
-- Runs synchronously inside the same transaction (dispatched by `DomainEventBus.dispatch()`).
-- Both `publish()` and `schedule()` write to the outbox inside the current transaction — actual delivery is eventual.
+- Runs after the command handler, inside the transaction when `with_transaction` is declared before `with_domain_event_coordination` (dispatched by `DomainEventBus.dispatch()`).
+- With the outbox implementations (`OutboxIntegrationEventPublisher`, `OutboxTaskScheduler`) whose repositories write through the unit of work's session, `publish()` and `schedule()` write to the outbox inside the current transaction — actual delivery is eventual.
+- Events raised while handlers run (a handler that saves an aggregate) are not dispatched in the same command: `DeferredDomainEventBus.dispatch()` delivers only the events buffered when it started.
 - `_correlation_id.get()` reads from the ambient ContextVar — set once per request at the entry point.
 
 #### Don't
@@ -646,7 +672,7 @@ Decorates a repository to publish domain events after each save:
 from seedwork.infrastructure import DomainEventPublishingRepository
 
 publishing_repo = DomainEventPublishingRepository(
-    SqlAlchemyBankAccountRepository(session),
+    SqlAlchemyBankAccountRepository(unit_of_work),
     event_bus,  # satisfies DomainEventBusPublisher
 )
 ```
@@ -674,8 +700,9 @@ scheduler.register(SendWelcomeEmailTask.TYPE, SendWelcomeEmailTaskHandler())
 
 event_bus.subscribe(AccountOpened, AccountOpenedDomainEventHandler(publisher, scheduler))
 
+unit_of_work = SqlAlchemyUnitOfWork(session_factory)  # keeps its session in a ContextVar
 account_repo = DomainEventPublishingRepository(
-    SqlAlchemyBankAccountRepository(session),
+    SqlAlchemyBankAccountRepository(unit_of_work),  # writes through the current session
     event_bus,
 )
 
@@ -683,11 +710,13 @@ registry = RegistryCommandBus()
 command_bus = (
     CommandBusBuilder(registry)
     .register(OpenAccountCommand, OpenAccountHandler(account_repo))
-    .with_transaction(uow)
+    .with_transaction(unit_of_work)
     .with_domain_event_coordination(event_bus)
     .build()
 )
 ```
+
+`SqlAlchemyUnitOfWork` and `SqlAlchemyBankAccountRepository` stand for the project's own adapters; their shape depends on the database and driver. `TransactionalCommandBus` enters the same unit of work instance on every dispatch, so the instance keeps the open session per execution context (a `ContextVar`), never in an attribute; repositories and outbox repositories get the current session from it. `docs/examples/bank_account/infrastructure/in_memory_unit_of_work.py` shows the shape with staged in-memory writes.
 
 `dispatch()` processes the buffered events; `discard()` clears without processing. The buffer is a `dict[str, DomainEvent]` keyed by `event.id` — saving the same aggregate twice does not duplicate events. The buffer is isolated per `contextvars` context (lazily created on first use), so a single `DeferredDomainEventBus` instance can be safely constructed once and reused across concurrent `asyncio` tasks or threads — e.g. a process-level singleton reused across warm invocations of a serverless function — without events from one invocation leaking into another's `dispatch()`/`discard()`. `_handlers` registered via `subscribe()` remain shared across all contexts, since they are static wiring, not per-request state.
 
@@ -729,7 +758,9 @@ assert len(scheduler.scheduled) == 0  # tasks were consumed
 | Concept | Convention | Example |
 |---|---|---|
 | Aggregate / Entity | `PascalCase` | `BankAccount`, `Transaction` |
-| Value Object | `PascalCase` | `Money`, `BankAccountId` |
+| Value Object | `PascalCase` | `Money`, `Email` |
+| Typed identifier | `NewType` | `BankAccountId = NewType("BankAccountId", str)` |
+| Domain Error | `PascalCase` + `Error`, one module each | `InsufficientFundsError` in `insufficient_funds_error.py` |
 | Domain Event | Past tense `PascalCase` | `AccountOpened`, `MoneyDeposited` |
 | Domain Event Payload | Past tense + `Payload` suffix | `AccountOpenedPayload` |
 | Integration Event | Past tense + `IntegrationEvent` suffix | `AccountOpenedIntegrationEvent` |
@@ -740,6 +771,8 @@ assert len(scheduler.scheduled) == 0  # tasks were consumed
 | Query Handler | Noun phrase + `Handler` | `GetBalanceHandler` |
 | Domain Event Handler | Noun phrase + `DomainEventHandler` | `AccountOpenedDomainEventHandler` |
 | Background Task | Imperative + `Task` | `SendWelcomeEmailTask` |
+| Background Task type | `<context>.<imperative_snake_case>` | `bank_account.send_welcome_email` |
+| Integration Event type | `<context>.<past_tense_snake_case>` | `bank_account.account_opened` |
 | Background Task Payload | Imperative + `TaskPayload` suffix | `SendWelcomeEmailTaskPayload` |
 | Task Handler | Imperative + `TaskHandler` | `SendWelcomeEmailTaskHandler` |
 | Repository (port) | `{Aggregate}Repository` | `BankAccountRepository` |
@@ -754,7 +787,7 @@ assert len(scheduler.scheduled) == 0  # tasks were consumed
 
 Python ABCs enforce implementation via `isinstance` checks. `Protocol` achieves structural subtyping — the implementor never imports the port. This is the correct dependency-inversion direction for hexagonal architecture.
 
-Use ABCs only when a base class carries shared, non-trivial logic (e.g., `BaseBackgroundTask`, `BaseDomainEvent`, `AggregateRoot`).
+Use base classes only when they carry shared, non-trivial logic: `Entity`, `AggregateRoot` and `ValueObject` (ABCs with the validation hook and equality), and the `BaseDomainEvent`, `BaseIntegrationEvent` and `BaseBackgroundTask` dataclasses (default `id` and timestamps).
 
 ```python
 # Port — Protocol, zero coupling to domain
@@ -779,7 +812,7 @@ T_co = TypeVar("T_co", covariant=True)
 T_contra = TypeVar("T_contra", contravariant=True)
 
 class QueryHandler(Protocol[T_contra, T_co]):
-    async def handle(self, query: T_contra) -> T_co: ...
+    async def handle(self, query: T_contra) -> T_co | None: ...
 ```
 
 ### Spy interfaces for testing

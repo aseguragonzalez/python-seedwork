@@ -1,17 +1,9 @@
 from dataclasses import dataclass
 
-from seedwork.domain.domain_error import DomainError
+from bank_account.domain.errors.empty_currency_error import EmptyCurrencyError
+from bank_account.domain.errors.negative_amount_error import NegativeAmountError
+
 from seedwork.domain.value_object import ValueObject
-
-
-class NegativeAmountError(DomainError):
-    def __init__(self) -> None:
-        super().__init__("Amount cannot be negative", "NEGATIVE_AMOUNT")
-
-
-class EmptyCurrencyError(DomainError):
-    def __init__(self) -> None:
-        super().__init__("Currency cannot be empty", "EMPTY_CURRENCY")
 
 
 @dataclass(frozen=True, kw_only=True)

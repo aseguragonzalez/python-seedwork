@@ -3,16 +3,17 @@ from bank_account.application.deposit_money.deposit_money_command import Deposit
 from bank_account.application.deposit_money.deposit_money_handler import DepositMoneyHandler
 from bank_account.domain.bank_account import BankAccount
 from bank_account.domain.bank_account_id import BankAccountId
-from bank_account.domain.errors import AccountNotFoundError
+from bank_account.domain.errors.account_not_found_error import AccountNotFoundError
 from bank_account.domain.money import Money
 from bank_account.domain.user_id import UserId
 from bank_account.infrastructure.in_memory_bank_account_repository import (
     InMemoryBankAccountRepository,
 )
+from bank_account.infrastructure.in_memory_unit_of_work import InMemoryUnitOfWork
 
 
 async def test_deposit_increases_balance() -> None:
-    repo = InMemoryBankAccountRepository()
+    repo = InMemoryBankAccountRepository(InMemoryUnitOfWork())
     account = BankAccount.open(
         id=BankAccountId("acc-1"),
         owner_id=UserId("user-1"),
@@ -29,7 +30,7 @@ async def test_deposit_increases_balance() -> None:
 
 
 async def test_deposit_on_nonexistent_account_raises() -> None:
-    repo = InMemoryBankAccountRepository()
+    repo = InMemoryBankAccountRepository(InMemoryUnitOfWork())
     handler = DepositMoneyHandler(repo)
 
     with pytest.raises(AccountNotFoundError):
