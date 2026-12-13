@@ -842,7 +842,7 @@
 
 
 <h1 id="getting-started">Getting Started</h1>
-<p>This guide walks through building a minimal bounded context with python-seedwork. The running example is a bank account domain that can open accounts, deposit money, and read the balance. For a more complete bank account example, see <a href="examples/bank_account/"><code>docs/examples/bank_account/</code></a>.</p>
+<p>This guide walks through building a minimal bounded context with python-seedwork. The running example is a bank account domain that can open accounts, deposit money, and read the balance. For a more complete bank account example, see <a href="examples/bank_account/"><code>examples/bank_account/</code></a>.</p>
 <h2 id="1-install">1. Install</h2>
 <div class="highlight"><pre><span></span><code>pip<span class="w"> </span>install<span class="w"> </span>python-seedwork
 </code></pre></div>
@@ -879,7 +879,7 @@
 <span class="n">Money</span><span class="p">(</span><span class="n">amount</span><span class="o">=</span><span class="mf">10.0</span><span class="p">,</span> <span class="n">currency</span><span class="o">=</span><span class="s2">&quot;EUR&quot;</span><span class="p">)</span> <span class="o">==</span> <span class="n">Money</span><span class="p">(</span><span class="n">amount</span><span class="o">=</span><span class="mf">20.0</span><span class="p">,</span> <span class="n">currency</span><span class="o">=</span><span class="s2">&quot;EUR&quot;</span><span class="p">)</span>  <span class="c1"># False</span>
 </code></pre></div>
 <h2 id="3-define-domain-errors">3. Define domain errors</h2>
-<p>Always subclass <code>DomainError</code> with a named class. The <code>code</code> string is used for machine-readable error identification at the API boundary.</p>
+<p>Always subclass <code>DomainError</code> with a named class. The <code>code</code> string is used for machine-readable error identification at the API boundary. In a project, each error goes in its own module under <code>domain/errors/</code> (as in the example); this guide keeps them inline.</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">seedwork.domain</span><span class="w"> </span><span class="kn">import</span> <span class="n">DomainError</span>
 
 
@@ -988,14 +988,18 @@
 </code></pre></div>
 <h2 id="6-define-the-repository-interface">6. Define the repository interface</h2>
 <p>Repository interfaces live in the domain layer. Implementations live in infrastructure.</p>
-<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">seedwork.domain</span><span class="w"> </span><span class="kn">import</span> <span class="n">Repository</span>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Protocol</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">seedwork.domain</span><span class="w"> </span><span class="kn">import</span> <span class="n">Repository</span>
 
 
-<span class="k">class</span><span class="w"> </span><span class="nc">BankAccountRepository</span><span class="p">(</span><span class="n">Repository</span><span class="p">[</span><span class="n">BankAccountId</span><span class="p">,</span> <span class="n">BankAccount</span><span class="p">]):</span>
-    <span class="o">...</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">BankAccountRepository</span><span class="p">(</span><span class="n">Repository</span><span class="p">[</span><span class="n">BankAccountId</span><span class="p">,</span> <span class="n">BankAccount</span><span class="p">],</span> <span class="n">Protocol</span><span class="p">):</span>
+    <span class="k">pass</span>
 </code></pre></div>
+<p>Keep <code>Protocol</code> in the bases: without it the port becomes a plain class, and an adapter that doesn't inherit from it no longer satisfies it for the type checker.</p>
 <h2 id="7-define-commands-and-handlers">7. Define commands and handlers</h2>
 <p>Commands represent write intentions. The handler's job is orchestration only: load the aggregate, call the domain method, save the returned instance. <code>CommandHandler</code> is a structural <code>Protocol</code> — the method must be named <code>handle</code>.</p>
+<p>A command can check its input shape in <code>__post_init__</code> and raise <code>ValidationErrors</code>; that happens when the entry point builds the command, before the bus, so the entry point handles it (see <code>examples/bank_account/application/open_account/open_account_command.py</code>).</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">dataclasses</span><span class="w"> </span><span class="kn">import</span> <span class="n">dataclass</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">seedwork.application</span><span class="w"> </span><span class="kn">import</span> <span class="n">Command</span><span class="p">,</span> <span class="n">CommandHandler</span>
 
@@ -1053,35 +1057,64 @@
         <span class="k">return</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_repository</span><span class="o">.</span><span class="n">find_balance</span><span class="p">(</span><span class="n">query</span><span class="o">.</span><span class="n">account_id</span><span class="p">)</span>
 </code></pre></div>
 <h2 id="9-wire-the-buses">9. Wire the buses</h2>
-<p>Use the builders to assemble the bus stack at the composition root. Both builders take the underlying registry — <code>RegistryCommandBus</code> / <code>RegistryQueryBus</code> — as a constructor argument. Wrap the repository with <code>DomainEventPublishingRepository</code> so events are published transparently after every <code>save</code>. <code>InMemoryRepository</code> lives in <code>seedwork.testing</code> — it's meant for tests and prototyping, not production code.</p>
+<p>Assemble the bus stack in a composition root, outside the layers. Both builders take the underlying registry — <code>RegistryCommandBus</code> / <code>RegistryQueryBus</code> — as a constructor argument. Wrap the repository with <code>DomainEventPublishingRepository</code> so the aggregate's events go to the <code>DeferredDomainEventBus</code> after every <code>save</code>, and declare <code>with_domain_event_coordination</code> so the bus delivers them to their handlers once the command succeeds — without it, handlers never run.</p>
+<p>The repository below is in memory, for the walkthrough. It stores the aggregate without its <code>domain_events</code> (through <code>reconstitute</code>), as a database row would; an aggregate stored with them would publish them again on the next command.</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">seedwork.infrastructure</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">CommandBusBuilder</span><span class="p">,</span>
+    <span class="n">DeferredDomainEventBus</span><span class="p">,</span>
     <span class="n">DomainEventPublishingRepository</span><span class="p">,</span>
     <span class="n">QueryBusBuilder</span><span class="p">,</span>
     <span class="n">RegistryCommandBus</span><span class="p">,</span>
     <span class="n">RegistryQueryBus</span><span class="p">,</span>
 <span class="p">)</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">seedwork.testing</span><span class="w"> </span><span class="kn">import</span> <span class="n">InMemoryRepository</span>
 
-<span class="c1"># Write side — InMemoryRepository is useful for tests and prototyping</span>
-<span class="n">repo</span><span class="p">:</span> <span class="n">InMemoryRepository</span><span class="p">[</span><span class="n">BankAccountId</span><span class="p">,</span> <span class="n">BankAccount</span><span class="p">]</span> <span class="o">=</span> <span class="n">InMemoryRepository</span><span class="p">()</span>
-<span class="n">publishing_repo</span> <span class="o">=</span> <span class="n">DomainEventPublishingRepository</span><span class="p">(</span><span class="n">repo</span><span class="p">,</span> <span class="n">my_event_bus</span><span class="p">)</span>
 
+<span class="k">class</span><span class="w"> </span><span class="nc">InMemoryBankAccountRepository</span><span class="p">(</span><span class="n">BankAccountRepository</span><span class="p">,</span> <span class="n">BankAccountReadRepository</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_accounts</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="n">BankAccountId</span><span class="p">,</span> <span class="n">BankAccount</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>
+
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">find_by_id</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">entity_id</span><span class="p">:</span> <span class="n">BankAccountId</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">BankAccount</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_accounts</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">entity_id</span><span class="p">)</span>
+
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">save</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">aggregate</span><span class="p">:</span> <span class="n">BankAccount</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_accounts</span><span class="p">[</span><span class="n">aggregate</span><span class="o">.</span><span class="n">id</span><span class="p">]</span> <span class="o">=</span> <span class="n">BankAccount</span><span class="o">.</span><span class="n">reconstitute</span><span class="p">(</span>
+            <span class="nb">id</span><span class="o">=</span><span class="n">aggregate</span><span class="o">.</span><span class="n">id</span><span class="p">,</span> <span class="n">balance</span><span class="o">=</span><span class="n">aggregate</span><span class="o">.</span><span class="n">balance</span>
+        <span class="p">)</span>
+
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">delete_by_id</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">entity_id</span><span class="p">:</span> <span class="n">BankAccountId</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_accounts</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="n">entity_id</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">find_balance</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">account_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">BalanceResponse</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">account</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_accounts</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">BankAccountId</span><span class="p">(</span><span class="n">account_id</span><span class="p">))</span>
+        <span class="k">if</span> <span class="n">account</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">return</span> <span class="kc">None</span>
+        <span class="k">return</span> <span class="n">BalanceResponse</span><span class="p">(</span>
+            <span class="n">account_id</span><span class="o">=</span><span class="n">account_id</span><span class="p">,</span>
+            <span class="n">balance</span><span class="o">=</span><span class="n">account</span><span class="o">.</span><span class="n">balance</span><span class="o">.</span><span class="n">amount</span><span class="p">,</span>
+            <span class="n">currency</span><span class="o">=</span><span class="n">account</span><span class="o">.</span><span class="n">balance</span><span class="o">.</span><span class="n">currency</span><span class="p">,</span>
+        <span class="p">)</span>
+
+
+<span class="n">event_bus</span> <span class="o">=</span> <span class="n">DeferredDomainEventBus</span><span class="p">()</span>
+<span class="n">repository</span> <span class="o">=</span> <span class="n">InMemoryBankAccountRepository</span><span class="p">()</span>
+<span class="n">publishing_repository</span> <span class="o">=</span> <span class="n">DomainEventPublishingRepository</span><span class="p">(</span><span class="n">repository</span><span class="p">,</span> <span class="n">event_bus</span><span class="p">)</span>
+
+<span class="c1"># Write side</span>
 <span class="n">command_bus</span> <span class="o">=</span> <span class="p">(</span>
     <span class="n">CommandBusBuilder</span><span class="p">(</span><span class="n">RegistryCommandBus</span><span class="p">())</span>
-    <span class="o">.</span><span class="n">register</span><span class="p">(</span><span class="n">DepositMoneyCommand</span><span class="p">,</span> <span class="n">DepositMoneyHandler</span><span class="p">(</span><span class="n">publishing_repo</span><span class="p">))</span>
-    <span class="o">.</span><span class="n">with_transaction</span><span class="p">(</span><span class="n">uow</span><span class="p">)</span>
+    <span class="o">.</span><span class="n">register</span><span class="p">(</span><span class="n">DepositMoneyCommand</span><span class="p">,</span> <span class="n">DepositMoneyHandler</span><span class="p">(</span><span class="n">publishing_repository</span><span class="p">))</span>
+    <span class="o">.</span><span class="n">with_domain_event_coordination</span><span class="p">(</span><span class="n">event_bus</span><span class="p">)</span>
     <span class="o">.</span><span class="n">build</span><span class="p">()</span>
 <span class="p">)</span>
 
 <span class="c1"># Read side</span>
 <span class="n">query_bus</span> <span class="o">=</span> <span class="p">(</span>
     <span class="n">QueryBusBuilder</span><span class="p">(</span><span class="n">RegistryQueryBus</span><span class="p">())</span>
-    <span class="o">.</span><span class="n">register</span><span class="p">(</span><span class="n">GetBalanceQuery</span><span class="p">,</span> <span class="n">GetBalanceHandler</span><span class="p">(</span><span class="n">read_repo</span><span class="p">))</span>
+    <span class="o">.</span><span class="n">register</span><span class="p">(</span><span class="n">GetBalanceQuery</span><span class="p">,</span> <span class="n">GetBalanceHandler</span><span class="p">(</span><span class="n">repository</span><span class="p">))</span>
     <span class="o">.</span><span class="n">build</span><span class="p">()</span>
 <span class="p">)</span>
 </code></pre></div>
-<p><code>my_event_bus</code> must satisfy <code>DomainEventBusPublisher</code> (<code>async def publish(events) -&gt; None</code>) — <code>DomainEventPublishingRepository</code> awaits it, so a synchronous implementation fails at runtime. See <a href="../component-reference/#domaineventbus-family">Component Reference</a> for the full domain-event coordination story — pairing <code>DeferredDomainEventBus</code> with <code>CommandBusBuilder.with_domain_event_coordination</code> so events only dispatch after a command succeeds.</p>
+<p>Subscribe domain event handlers on the same bus: <code>event_bus.subscribe(MoneyDeposited, handler)</code>. With a database, add <code>.with_transaction(unit_of_work)</code> before <code>.with_domain_event_coordination(...)</code> so the handlers run inside the transaction; <code>examples/bank_account/composition_root.py</code> and <code>infrastructure/in_memory_unit_of_work.py</code> show the full stack.</p>
 <h2 id="10-dispatch">10. Dispatch</h2>
 <div class="highlight"><pre><span></span><code><span class="c1"># Commands return Result — DomainError is caught and converted to Result.failed</span>
 <span class="n">result</span> <span class="o">=</span> <span class="k">await</span> <span class="n">command_bus</span><span class="o">.</span><span class="n">dispatch</span><span class="p">(</span>
@@ -1099,7 +1132,7 @@
 </code></pre></div>
 <h2 id="next-steps">Next steps</h2>
 <ul>
-<li><a href="examples/bank_account/"><code>docs/examples/bank_account/</code></a> — complete, self-contained bounded context exercising every building block.</li>
+<li><a href="examples/bank_account/"><code>docs/examples/bank_account/</code></a> — complete, tested bounded context: domain, application, in-memory infrastructure (repository and unit of work), the composition root and tests.</li>
 <li><a href="../component-reference/">Component Reference</a> — detailed documentation on every class and protocol.</li>
 <li><a href="../coding-standards/">Coding Standards</a> — conventions aligned with DDD and Clean Architecture.</li>
 </ul>

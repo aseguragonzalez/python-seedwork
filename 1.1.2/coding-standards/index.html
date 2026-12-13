@@ -1180,6 +1180,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#who-publishes-and-schedules" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Who publishes and schedules
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#other-aggregates" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Other aggregates
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#dont_12" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1982,6 +2004,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#who-publishes-and-schedules" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Who publishes and schedules
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#other-aggregates" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Other aggregates
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#dont_12" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2145,7 +2189,8 @@
 <li>Async/await throughout application and infrastructure layers.</li>
 <li>Type hints everywhere. No <code>Any</code> in domain or application code.</li>
 <li><code>Protocol</code> for ports/contracts. <code>@dataclass</code> for data-carrying types.</li>
-<li><code>__post_init__</code> for validation in all dataclasses (Commands, Queries, Value Objects, and others).</li>
+<li>Validation at construction: entities, aggregates and value objects override <code>validate()</code>, which the base <code>__post_init__</code> calls (overriding <code>__post_init__</code> would skip it and <code>Entity</code>'s null-<code>id</code> guard); commands and queries, whose bases have no hook, validate in <code>__post_init__</code>.</li>
+<li>No per-layer <code>__init__.py</code> re-exports: import from the module that defines the symbol, and leave <code>__init__.py</code> files empty. A re-exporting <code>__init__.py</code> imports every module it names whenever any one of them is imported. A library's public API is the exception — this package's <code>seedwork</code>, <code>seedwork.domain</code>, <code>seedwork.application</code>, <code>seedwork.infrastructure</code> and <code>seedwork.testing</code> are what consumers import.</li>
 </ul>
 <hr />
 <h2 id="do-dont-overview">Do / Don't overview</h2>
@@ -2166,7 +2211,7 @@
 <td><code>@dataclass</code> without <code>frozen=True</code></td>
 </tr>
 <tr>
-<td><code>__post_init__</code> for validation</td>
+<td><code>validate()</code> (domain) / <code>__post_init__</code> (commands, queries) for validation</td>
 <td>Dedicated validator classes or external validation layers</td>
 </tr>
 <tr>
@@ -2174,8 +2219,8 @@
 <td>Plain <code>T</code> for covariant/contravariant TypeVars</td>
 </tr>
 <tr>
-<td>Publish integration events from <code>DomainEventHandler</code></td>
-<td>Publish integration events from aggregate</td>
+<td>Publish integration events from the <code>DomainEventHandler</code> that reacts to the changed aggregate</td>
+<td>Publish integration events from the aggregate</td>
 </tr>
 </tbody>
 </table>
@@ -2259,6 +2304,7 @@
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">seedwork.domain</span><span class="w"> </span><span class="kn">import</span> <span class="n">AggregateRoot</span>
 
+<span class="n">BankAccountId</span> <span class="o">=</span> <span class="n">NewType</span><span class="p">(</span><span class="s2">&quot;BankAccountId&quot;</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span>
 <span class="n">UserId</span> <span class="o">=</span> <span class="n">NewType</span><span class="p">(</span><span class="s2">&quot;UserId&quot;</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span>
 
 <span class="nd">@dataclass</span><span class="p">(</span><span class="n">frozen</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">eq</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">kw_only</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
@@ -2284,6 +2330,7 @@
         <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_evolve</span><span class="p">(</span><span class="n">balance</span><span class="o">=</span><span class="n">new_balance</span><span class="p">)</span><span class="o">.</span><span class="n">_record</span><span class="p">(</span>
             <span class="n">MoneyDeposited</span><span class="o">.</span><span class="n">create</span><span class="p">(</span>
                 <span class="n">amount</span><span class="o">=</span><span class="n">amount</span><span class="o">.</span><span class="n">amount</span><span class="p">,</span>
+                <span class="n">currency</span><span class="o">=</span><span class="n">amount</span><span class="o">.</span><span class="n">currency</span><span class="p">,</span>
                 <span class="n">aggregate_id</span><span class="o">=</span><span class="nb">str</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">id</span><span class="p">),</span>
             <span class="p">)</span>
         <span class="p">)</span>
@@ -2292,7 +2339,8 @@
 <ul>
 <li><code>domain_events</code> is <code>tuple[DomainEvent, ...]</code> (immutable). <code>_record(*events)</code> returns a new instance with the events appended.</li>
 <li><code>id</code> is inherited from <code>Entity[TId]</code> — do not re-declare it in the subclass.</li>
-<li>The <code>DomainEventPublishingRepository</code> reads <code>domain_events</code> after each <code>save()</code>. The <code>DeferredDomainEventBus</code> deduplicates by <code>event.id</code> — no manual clearing needed.</li>
+<li>The <code>DomainEventPublishingRepository</code> reads <code>domain_events</code> after each <code>save()</code>. The <code>DeferredDomainEventBus</code> deduplicates by <code>event.id</code> within one command, so saving the same instance twice doesn't duplicate events.</li>
+<li>The repository stores the aggregate without its events, and loads it through <code>reconstitute</code>. A stored instance that kept them would return them on the next <code>find_by_id</code>, and the next <code>save</code> would publish them again.</li>
 </ul>
 <h4 id="do_1">Do</h4>
 <ul>
@@ -2340,8 +2388,8 @@
 <h4 id="key-points_3">Key points</h4>
 <ul>
 <li>Named in past tense: <code>AccountOpened</code>, <code>MoneyDeposited</code>.</li>
-<li>Keep payloads minimal — use a frozen payload dataclass with primitive or value object fields.</li>
-<li>Routing is done with <code>isinstance</code> / <code>type()</code> — no <code>type</code> or <code>version</code> fields needed.</li>
+<li>Keep payloads minimal — use a frozen payload dataclass with primitive fields.</li>
+<li>Routing is by the event's exact class (<code>type(event)</code>) — no <code>type</code> or <code>version</code> fields needed. A handler subscribed to a base class doesn't receive subclasses.</li>
 </ul>
 <h4 id="do_2">Do</h4>
 <ul>
@@ -2362,7 +2410,11 @@
 <p>A Repository is a domain port — defined in the domain layer as a <code>Protocol</code>, implemented in infrastructure. Its sole concern is the persistence of aggregates: it abstracts storage behind a collection-like interface so the domain never depends on a specific technology. Only aggregate roots have repositories; child entities and value objects are persisted as part of their aggregate, never independently.</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">__future__</span><span class="w"> </span><span class="kn">import</span> <span class="n">annotations</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Protocol</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">.account</span><span class="w"> </span><span class="kn">import</span> <span class="n">BankAccount</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">seedwork.domain</span><span class="w"> </span><span class="kn">import</span> <span class="n">Repository</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">bank_account.domain.bank_account</span><span class="w"> </span><span class="kn">import</span> <span class="n">BankAccount</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">bank_account.domain.bank_account_id</span><span class="w"> </span><span class="kn">import</span> <span class="n">BankAccountId</span>
 
 <span class="k">class</span><span class="w"> </span><span class="nc">BankAccountRepository</span><span class="p">(</span><span class="n">Repository</span><span class="p">[</span><span class="n">BankAccountId</span><span class="p">,</span> <span class="n">BankAccount</span><span class="p">],</span> <span class="n">Protocol</span><span class="p">):</span>
     <span class="k">pass</span>
@@ -2381,12 +2433,16 @@
 </ul>
 <hr />
 <h3 id="domain-errors">Domain Errors</h3>
-<p>Domain errors represent business rule violations — named, typed, and defined in the domain layer. Each distinct invariant gets its own class extending <code>DomainError</code>.</p>
-<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">seedwork.domain</span><span class="w"> </span><span class="kn">import</span> <span class="n">DomainError</span>
+<p>Domain errors represent business rule violations — named, typed, and defined in the domain layer. Each distinct invariant gets its own class extending <code>DomainError</code>, in its own module under <code>domain/errors/</code>.</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># domain/errors/insufficient_funds_error.py</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">seedwork.domain</span><span class="w"> </span><span class="kn">import</span> <span class="n">DomainError</span>
 
 <span class="k">class</span><span class="w"> </span><span class="nc">InsufficientFundsError</span><span class="p">(</span><span class="n">DomainError</span><span class="p">):</span>
     <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
         <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span><span class="s2">&quot;Insufficient funds&quot;</span><span class="p">,</span> <span class="s2">&quot;INSUFFICIENT_FUNDS&quot;</span><span class="p">)</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><span class="c1"># domain/errors/account_not_found_error.py</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">seedwork.domain</span><span class="w"> </span><span class="kn">import</span> <span class="n">DomainError</span>
 
 <span class="k">class</span><span class="w"> </span><span class="nc">AccountNotFoundError</span><span class="p">(</span><span class="n">DomainError</span><span class="p">):</span>
     <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">account_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
@@ -2396,7 +2452,7 @@
 <ul>
 <li>The <code>code</code> string is the machine-readable identifier — bake it into <code>__init__</code> so call sites only supply domain-specific arguments.</li>
 <li>The <code>RegistryCommandBus</code> catches <code>DomainError</code> and wraps it in a failed <code>Result</code> automatically — handlers never catch them.</li>
-<li>Define one subclass per distinct business rule violation.</li>
+<li>Define one subclass per distinct business rule violation, one module per subclass (<code>snake_case</code> of the class name).</li>
 </ul>
 <h4 id="dont_5">Don't</h4>
 <ul>
@@ -2406,16 +2462,15 @@
 <hr />
 <h2 id="application-layer">Application layer</h2>
 <h3 id="command-and-handler">Command and handler</h3>
-<p>A <code>Command</code> expresses an intent to change state — it carries the input data and validates it in <code>__post_init__</code>. A <code>CommandHandler</code> receives a guaranteed-valid command, loads or creates an aggregate, calls the domain method, and saves. No business logic lives in the handler.</p>
+<p>A <code>Command</code> expresses an intent to change state — it carries the input data and checks its shape in <code>__post_init__</code>, raising <code>ValidationErrors</code>. A <code>CommandHandler</code> receives a well-formed command, loads or creates an aggregate, calls the domain method, and saves. No business logic lives in the handler.</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">__future__</span><span class="w"> </span><span class="kn">import</span> <span class="n">annotations</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">dataclasses</span><span class="w"> </span><span class="kn">import</span> <span class="n">dataclass</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">seedwork.application</span><span class="w"> </span><span class="kn">import</span> <span class="n">Command</span><span class="p">,</span> <span class="n">CommandHandler</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">seedwork.domain</span><span class="w"> </span><span class="kn">import</span> <span class="n">DomainError</span>
-
-
-<span class="k">class</span><span class="w"> </span><span class="nc">InvalidInitialBalanceError</span><span class="p">(</span><span class="n">DomainError</span><span class="p">):</span>
-    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-        <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span><span class="s2">&quot;initial_balance must be non-negative&quot;</span><span class="p">,</span> <span class="s2">&quot;INVALID_INITIAL_BALANCE&quot;</span><span class="p">)</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">seedwork.application</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">Command</span><span class="p">,</span>
+    <span class="n">CommandHandler</span><span class="p">,</span>
+    <span class="n">ValidationErrorDetail</span><span class="p">,</span>
+    <span class="n">ValidationErrors</span><span class="p">,</span>
+<span class="p">)</span>
 
 
 <span class="nd">@dataclass</span><span class="p">(</span><span class="n">frozen</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">kw_only</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
@@ -2426,8 +2481,18 @@
     <span class="n">currency</span><span class="p">:</span> <span class="nb">str</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">__post_init__</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">initial_balance</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">:</span>
-            <span class="k">raise</span> <span class="n">InvalidInitialBalanceError</span><span class="p">()</span>
+        <span class="c1"># Input shape only; domain rules (a non-negative balance) stay in Money.</span>
+        <span class="n">errors</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="n">ValidationErrorDetail</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">account_id</span><span class="p">:</span>
+            <span class="n">errors</span><span class="o">.</span><span class="n">append</span><span class="p">(</span>
+                <span class="n">ValidationErrorDetail</span><span class="p">(</span><span class="n">code</span><span class="o">=</span><span class="s2">&quot;ACCOUNT_ID_REQUIRED&quot;</span><span class="p">,</span> <span class="n">message</span><span class="o">=</span><span class="s2">&quot;account_id is required&quot;</span><span class="p">)</span>
+            <span class="p">)</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">owner_id</span><span class="p">:</span>
+            <span class="n">errors</span><span class="o">.</span><span class="n">append</span><span class="p">(</span>
+                <span class="n">ValidationErrorDetail</span><span class="p">(</span><span class="n">code</span><span class="o">=</span><span class="s2">&quot;OWNER_ID_REQUIRED&quot;</span><span class="p">,</span> <span class="n">message</span><span class="o">=</span><span class="s2">&quot;owner_id is required&quot;</span><span class="p">)</span>
+            <span class="p">)</span>
+        <span class="k">if</span> <span class="n">errors</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="n">ValidationErrors</span><span class="p">(</span><span class="n">errors</span><span class="p">)</span>
 
 <span class="k">class</span><span class="w"> </span><span class="nc">OpenAccountHandler</span><span class="p">(</span><span class="n">CommandHandler</span><span class="p">[</span><span class="n">OpenAccountCommand</span><span class="p">]):</span>
     <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">repository</span><span class="p">:</span> <span class="n">BankAccountRepository</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
@@ -2444,7 +2509,7 @@
 <h4 id="key-points_6">Key points</h4>
 <ul>
 <li>The handler's sole responsibility: obtain aggregate (or create new) → call domain method → save. No business logic.</li>
-<li><code>__post_init__</code> validates the command before the handler runs — the handler receives a guaranteed-valid command.</li>
+<li><code>__post_init__</code> runs when the entry point builds the command, before the bus: <code>ValidationErrors</code> reaches the entry point as an exception, not as a <code>Result</code>. Raise <code>DomainError</code> from the domain, not from the command — raised there it also bypasses the bus.</li>
 <li><code>handle()</code> returns <code>None</code>. The bus wraps the outcome in <code>Result.ok()</code> on success or <code>Result.failed(errors)</code> on <code>DomainError</code>.</li>
 </ul>
 <h4 id="dont_6">Don't</h4>
@@ -2479,6 +2544,7 @@
 <h4 id="key-points_7">Key points</h4>
 <ul>
 <li><code>Query[TResult]</code> is generic — declare the response type on each query subclass.</li>
+<li>Validate input in <code>__post_init__</code> (raise <code>ValidationErrors</code>): the query bus converts no exception, so a <code>DomainError</code> from a query handler reaches the caller as an exception.</li>
 <li><code>handle()</code> returns <code>T | None</code> — return <code>None</code> for not-found cases.</li>
 <li>Use a <strong>read repository</strong> (application-layer port) that returns projections, not the domain repository.</li>
 </ul>
@@ -2520,6 +2586,7 @@
 <h4 id="key-points_9">Key points</h4>
 <ul>
 <li>Order: <code>with_transaction</code> (outermost) → <code>with_domain_event_coordination</code> → registry (innermost).</li>
+<li>Without <code>with_domain_event_coordination</code> nothing dispatches the buffered events: domain event handlers never run.</li>
 <li><code>with_domain_event_coordination(event_bus)</code> calls <code>dispatch()</code> on success and <code>discard()</code> on failure.</li>
 <li><code>with_transaction(uow)</code> commits only on <code>Result.ok()</code>. A <code>Result.failed()</code> (a <code>DomainError</code> raised by the handler) or any exception rolls the transaction back, so a rejected command never leaves partial writes.</li>
 </ul>
@@ -2535,10 +2602,9 @@
 <h3 id="integration-events">Integration Events</h3>
 <p>An Integration Event communicates a meaningful business fact from this bounded context to the outside world. Unlike domain events (internal, synchronous), integration events cross service boundaries and are delivered asynchronously. They carry a stable, versioned contract: once published, their schema must not break consumers.</p>
 <p><strong>Concrete event — use <code>BaseIntegrationEvent[TPayload]</code> and a <code>from_domain_event()</code> factory:</strong></p>
-<p><code>BaseIntegrationEvent</code> is generic over its <code>payload</code> type (<code>TPayload</code>, no default). Declare a <code>TypedDict</code> (or frozen dataclass) for the payload shape and parametrize the base class with it — this gives typed, autocompletable access to <code>event.payload.account_id</code> instead of an untyped <code>dict[str, Any]</code>.</p>
+<p><code>BaseIntegrationEvent</code> is generic over its <code>payload</code> type (<code>TPayload</code>, no default). Declare a <code>TypedDict</code> (or frozen dataclass) for the payload shape and parametrize the base class with it — this gives type-checked access to <code>event.payload["account_id"]</code> instead of an untyped <code>dict[str, Any]</code>.</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">__future__</span><span class="w"> </span><span class="kn">import</span> <span class="n">annotations</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">TYPE_CHECKING</span><span class="p">,</span> <span class="n">ClassVar</span><span class="p">,</span> <span class="n">TypedDict</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">uuid</span><span class="w"> </span><span class="kn">import</span> <span class="n">uuid4</span>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">seedwork.application.integration_events</span><span class="w"> </span><span class="kn">import</span> <span class="n">BaseIntegrationEvent</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">.request_context</span><span class="w"> </span><span class="kn">import</span> <span class="n">correlation_id</span> <span class="k">as</span> <span class="n">_correlation_id</span>
@@ -2555,7 +2621,7 @@
 
 <span class="k">class</span><span class="w"> </span><span class="nc">AccountOpenedIntegrationEvent</span><span class="p">(</span><span class="n">BaseIntegrationEvent</span><span class="p">[</span><span class="n">AccountOpenedIntegrationEventPayload</span><span class="p">]):</span>
     <span class="n">TYPE</span><span class="p">:</span> <span class="n">ClassVar</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;bank_account.account_opened&quot;</span>
-    <span class="n">VERSION</span><span class="p">:</span> <span class="n">ClassVar</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;1.0&quot;</span>
+    <span class="n">VERSION</span><span class="p">:</span> <span class="n">ClassVar</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;1&quot;</span>
 
     <span class="nd">@classmethod</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">from_domain_event</span><span class="p">(</span><span class="bp">cls</span><span class="p">,</span> <span class="n">event</span><span class="p">:</span> <span class="n">AccountOpened</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">AccountOpenedIntegrationEvent</span><span class="p">:</span>
@@ -2568,7 +2634,7 @@
                 <span class="s2">&quot;initial_balance&quot;</span><span class="p">:</span> <span class="n">event</span><span class="o">.</span><span class="n">payload</span><span class="o">.</span><span class="n">initial_balance</span><span class="p">,</span>
                 <span class="s2">&quot;currency&quot;</span><span class="p">:</span> <span class="n">event</span><span class="o">.</span><span class="n">payload</span><span class="o">.</span><span class="n">currency</span><span class="p">,</span>
             <span class="p">},</span>
-            <span class="n">correlation_id</span><span class="o">=</span><span class="n">_correlation_id</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="nb">str</span><span class="p">(</span><span class="n">uuid4</span><span class="p">())),</span>  <span class="c1"># from execution context</span>
+            <span class="n">correlation_id</span><span class="o">=</span><span class="n">_correlation_id</span><span class="o">.</span><span class="n">get</span><span class="p">(),</span>  <span class="c1"># set once by the entry point</span>
             <span class="n">causation_id</span><span class="o">=</span><span class="n">event</span><span class="o">.</span><span class="n">id</span><span class="p">,</span>                              <span class="c1"># domain event that caused this</span>
         <span class="p">)</span>
 </code></pre></div>
@@ -2582,7 +2648,7 @@
 </code></pre></div>
 <h4 id="key-points_10">Key points</h4>
 <ul>
-<li><code>TYPE</code> and <code>VERSION</code> are class-level constants passed to <code>BaseIntegrationEvent</code>.</li>
+<li><code>TYPE</code> and <code>VERSION</code> are class-level constants passed to <code>BaseIntegrationEvent</code>. <code>TYPE</code> is namespaced by the bounded context (<code>bank_account.account_opened</code>); versions are <code>"1"</code>, <code>"2"</code>.</li>
 <li><code>correlation_id</code> from execution context (<code>ContextVar</code>) — not from the domain event.</li>
 <li><code>causation_id</code> = <code>event.id</code> (the domain event that triggered this).</li>
 <li><code>publish()</code> takes a <code>Sequence[IntegrationEvent[Any]]</code> — pass <code>[event]</code> even for a single event.</li>
@@ -2594,19 +2660,18 @@
 </ul>
 <h4 id="dont_9">Don't</h4>
 <ul>
-<li>Publish from the aggregate or the command handler — always publish from <code>DomainEventHandler</code>.</li>
+<li>Publish from the aggregate or a repository. Publish from the command handler only when the command changes no aggregate (see "Who publishes and schedules" below).</li>
 <li>Omit <code>correlation_id</code>.</li>
 <li>Mutate an existing integration event schema — introduce a new version instead.</li>
 </ul>
 <hr />
 <h3 id="background-tasks">Background Tasks</h3>
-<p>A Background Task defers work that must happen eventually but does not need to complete within the current request — sending emails, triggering webhooks, calling external APIs. Tasks are written to an outbox before the transaction commits, guaranteeing at-least-once execution by a worker even if the process crashes mid-flight.</p>
+<p>A Background Task defers work that must happen eventually but does not need to complete within the current request — sending emails, triggering webhooks, calling external APIs. With <code>OutboxTaskScheduler</code>, tasks are written to the outbox before the transaction commits, guaranteeing at-least-once execution by a worker even if the process crashes mid-flight.</p>
 <p><code>BaseBackgroundTask</code> is likewise generic over its <code>payload</code> type (<code>TPayload</code>, no default) — parametrize it the same way as <code>BaseIntegrationEvent</code>.</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">__future__</span><span class="w"> </span><span class="kn">import</span> <span class="n">annotations</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">TYPE_CHECKING</span><span class="p">,</span> <span class="n">ClassVar</span><span class="p">,</span> <span class="n">TypedDict</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">uuid</span><span class="w"> </span><span class="kn">import</span> <span class="n">uuid4</span>
 
-<span class="kn">from</span><span class="w"> </span><span class="nn">seedwork.application.background_tasks</span><span class="w"> </span><span class="kn">import</span> <span class="n">BaseBackgroundTask</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">seedwork.application.background_tasks</span><span class="w"> </span><span class="kn">import</span> <span class="n">BaseBackgroundTask</span><span class="p">,</span> <span class="n">TaskHandler</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">.request_context</span><span class="w"> </span><span class="kn">import</span> <span class="n">correlation_id</span> <span class="k">as</span> <span class="n">_correlation_id</span>
 
 <span class="k">if</span> <span class="n">TYPE_CHECKING</span><span class="p">:</span>
@@ -2618,14 +2683,14 @@
 
 
 <span class="k">class</span><span class="w"> </span><span class="nc">SendWelcomeEmailTask</span><span class="p">(</span><span class="n">BaseBackgroundTask</span><span class="p">[</span><span class="n">SendWelcomeEmailTaskPayload</span><span class="p">]):</span>
-    <span class="n">TYPE</span><span class="p">:</span> <span class="n">ClassVar</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;send_welcome_email&quot;</span>
+    <span class="n">TYPE</span><span class="p">:</span> <span class="n">ClassVar</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;bank-account.send-welcome-email&quot;</span>
 
     <span class="nd">@classmethod</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">from_domain_event</span><span class="p">(</span><span class="bp">cls</span><span class="p">,</span> <span class="n">event</span><span class="p">:</span> <span class="n">AccountOpened</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">SendWelcomeEmailTask</span><span class="p">:</span>
         <span class="k">return</span> <span class="bp">cls</span><span class="p">(</span>
             <span class="nb">type</span><span class="o">=</span><span class="bp">cls</span><span class="o">.</span><span class="n">TYPE</span><span class="p">,</span>
             <span class="n">payload</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;account_id&quot;</span><span class="p">:</span> <span class="n">event</span><span class="o">.</span><span class="n">aggregate_id</span><span class="p">},</span>
-            <span class="n">correlation_id</span><span class="o">=</span><span class="n">_correlation_id</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="nb">str</span><span class="p">(</span><span class="n">uuid4</span><span class="p">())),</span>
+            <span class="n">correlation_id</span><span class="o">=</span><span class="n">_correlation_id</span><span class="o">.</span><span class="n">get</span><span class="p">(),</span>
             <span class="n">causation_id</span><span class="o">=</span><span class="n">event</span><span class="o">.</span><span class="n">id</span><span class="p">,</span>
         <span class="p">)</span>
 
@@ -2637,38 +2702,39 @@
 </code></pre></div>
 <h4 id="key-points_11">Key points</h4>
 <ul>
-<li><code>TYPE</code> class attribute as discriminator for routing.</li>
+<li>Named imperative + <code>Task</code> (an instruction, not a fact). <code>TYPE</code> is the routing discriminator, namespaced by the bounded context: <code>&lt;context&gt;.&lt;imperative-kebab-case&gt;</code> (<code>bank-account.send-welcome-email</code>).</li>
 <li><code>correlation_id</code> from execution context — not from the domain event.</li>
 <li><code>causation_id</code> = <code>event.id</code> (the domain event that triggered this).</li>
 </ul>
 <h4 id="do_5">Do</h4>
 <ul>
 <li>Design handlers <strong>idempotent</strong> — the task runner may deliver more than once.</li>
-<li>Schedule from a <code>DomainEventHandler</code> via <code>await task_scheduler.schedule(task)</code>.</li>
+<li>Schedule with <code>await task_scheduler.schedule(task)</code> from the <code>DomainEventHandler</code> that reacts to the changed aggregate (see "Who publishes and schedules" below).</li>
+<li>Put every side effect outside the database (email, webhook, external API) in a task, so it happens only after commit.</li>
 </ul>
 <h4 id="dont_10">Don't</h4>
 <ul>
-<li>Schedule tasks from the aggregate or the command handler.</li>
+<li>Schedule tasks from the aggregate or a repository, or from the command handler when the command changes an aggregate.</li>
 <li>Omit <code>correlation_id</code>.</li>
 <li>Use background tasks to communicate with other services — use integration events for that.</li>
 </ul>
 <hr />
 <h3 id="execution-context-correlationid-propagation">Execution context — correlationId propagation</h3>
 <p><code>correlation_id</code> is a cross-cutting tracing concern set at the entry point. The <code>Command</code> does <strong>not</strong> carry it.</p>
-<div class="highlight"><pre><span></span><code><span class="c1"># shared module, e.g. request_context.py</span>
+<div class="highlight"><pre><span></span><code><span class="c1"># application/request_context.py</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">contextvars</span><span class="w"> </span><span class="kn">import</span> <span class="n">ContextVar</span>
+
+<span class="n">correlation_id</span><span class="p">:</span> <span class="n">ContextVar</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="n">ContextVar</span><span class="p">(</span><span class="s2">&quot;correlation_id&quot;</span><span class="p">)</span>  <span class="c1"># no default</span>
+
+<span class="c1"># Entry point (API controller, subscriber, worker, cron), once per operation</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">uuid</span><span class="w"> </span><span class="kn">import</span> <span class="n">uuid4</span>
 
-<span class="n">correlation_id</span><span class="p">:</span> <span class="n">ContextVar</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="n">ContextVar</span><span class="p">(</span><span class="s2">&quot;correlation_id&quot;</span><span class="p">,</span> <span class="n">default</span><span class="o">=</span><span class="s2">&quot;&quot;</span><span class="p">)</span>
-
-<span class="c1"># Entry point (API controller, subscriber)</span>
-<span class="k">def</span><span class="w"> </span><span class="nf">set_correlation_id</span><span class="p">(</span><span class="n">incoming_id</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-    <span class="n">correlation_id</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">incoming_id</span> <span class="ow">or</span> <span class="nb">str</span><span class="p">(</span><span class="n">uuid4</span><span class="p">()))</span>
+<span class="n">correlation_id</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">incoming_correlation_id</span> <span class="ow">or</span> <span class="nb">str</span><span class="p">(</span><span class="n">uuid4</span><span class="p">()))</span>
 </code></pre></div>
 <h4 id="key-points_12">Key points</h4>
 <ul>
-<li><code>contextvars.ContextVar</code> propagates automatically through asyncio tasks — no explicit parameter threading needed.</li>
-<li>Set once per request at the entry point; read anywhere via <code>correlation_id.get()</code>.</li>
+<li><code>contextvars.ContextVar</code> propagates automatically into the asyncio tasks created after it is set — no explicit parameter threading needed.</li>
+<li>The entry point generates or adopts the ID once per operation; everything else reads it with <code>correlation_id.get()</code>, without a fallback. A <code>default</code> or a <code>get(str(uuid4()))</code> fallback would give each event and task of one chain a different ID; with no default, a missing entry-point <code>set()</code> raises <code>LookupError</code> instead.</li>
 </ul>
 <h4 id="dont_11">Don't</h4>
 <ul>
@@ -2677,7 +2743,7 @@
 </ul>
 <hr />
 <h3 id="domaineventhandler">DomainEventHandler</h3>
-<p>A <code>DomainEventHandler</code> reacts to a domain event inside the same transaction. It is the only place where integration events are published and background tasks are scheduled — never from the aggregate or the command handler.</p>
+<p>A <code>DomainEventHandler</code> reacts to a domain event inside the same transaction.</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">seedwork.application</span><span class="w"> </span><span class="kn">import</span> <span class="n">DomainEventHandler</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">.events</span><span class="w"> </span><span class="kn">import</span> <span class="n">AccountOpened</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">.request_context</span><span class="w"> </span><span class="kn">import</span> <span class="n">correlation_id</span> <span class="k">as</span> <span class="n">_correlation_id</span>
@@ -2699,13 +2765,27 @@
 </code></pre></div>
 <h4 id="key-points_13">Key points</h4>
 <ul>
-<li>Runs synchronously inside the same transaction (dispatched by <code>DomainEventBus.dispatch()</code>).</li>
-<li>Both <code>publish()</code> and <code>schedule()</code> write to the outbox inside the current transaction — actual delivery is eventual.</li>
-<li><code>_correlation_id.get()</code> reads from the ambient ContextVar — set once per request at the entry point.</li>
+<li>Runs after the command handler, inside the transaction when <code>with_transaction</code> is declared before <code>with_domain_event_coordination</code> (dispatched by <code>DomainEventBus.dispatch()</code>).</li>
+<li>With the outbox implementations (<code>OutboxIntegrationEventPublisher</code>, <code>OutboxTaskScheduler</code>) whose repositories write through the unit of work's session, <code>publish()</code> and <code>schedule()</code> write to the outbox inside the current transaction — actual delivery is eventual.</li>
+<li><code>_correlation_id.get()</code> reads from the ambient ContextVar — set once per operation at the entry point.</li>
+</ul>
+<h4 id="who-publishes-and-schedules">Who publishes and schedules</h4>
+<p>Integration events and background tasks are always written to the outbox inside the command's transaction. Nothing is promoted automatically: a domain event leaves the module (bounded context) only when a handler translates it into an integration event.</p>
+<ul>
+<li>When the command changes an aggregate, the domain event handler that reacts to that aggregate's domain event publishes the integration event or schedules the task.</li>
+<li>When the command changes no aggregate (a stateless request such as sending a password reset email, an erasure that deletes the aggregate, a fan-out that splits work into tasks), the command handler publishes or schedules directly.</li>
+<li>Side effects outside the database always go through a background task, so they happen only after commit.</li>
+</ul>
+<h4 id="other-aggregates">Other aggregates</h4>
+<ul>
+<li>A domain event handler may load and change another aggregate of the same module, in the same transaction, through that aggregate's repository.</li>
+<li>To reach another module, publish an integration event; never change another module's aggregate.</li>
+<li>The aggregates it saves raise further domain events. The current <code>DeferredDomainEventBus.dispatch()</code> delivers only the events buffered when it started, so those wait for the next command in that context; dispatching them in further rounds within the same command is tracked in <a href="https://github.com/aseguragonzalez/python-seedwork/issues/139">python-seedwork#139</a>.</li>
 </ul>
 <h4 id="dont_12">Don't</h4>
 <ul>
-<li>Inject a repository into a <code>DomainEventHandler</code> — it must not load or save aggregates.</li>
+<li>Change an aggregate of another module — publish an integration event instead.</li>
+<li>Publish or schedule from the aggregate or a repository.</li>
 <li>Read <code>correlation_id</code> from the domain event — it does not carry it.</li>
 </ul>
 <hr />
@@ -2715,7 +2795,7 @@
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">seedwork.infrastructure</span><span class="w"> </span><span class="kn">import</span> <span class="n">DomainEventPublishingRepository</span>
 
 <span class="n">publishing_repo</span> <span class="o">=</span> <span class="n">DomainEventPublishingRepository</span><span class="p">(</span>
-    <span class="n">SqlAlchemyBankAccountRepository</span><span class="p">(</span><span class="n">session</span><span class="p">),</span>
+    <span class="n">SqlAlchemyBankAccountRepository</span><span class="p">(</span><span class="n">unit_of_work</span><span class="p">),</span>
     <span class="n">event_bus</span><span class="p">,</span>  <span class="c1"># satisfies DomainEventBusPublisher</span>
 <span class="p">)</span>
 </code></pre></div>
@@ -2741,8 +2821,9 @@
 
 <span class="n">event_bus</span><span class="o">.</span><span class="n">subscribe</span><span class="p">(</span><span class="n">AccountOpened</span><span class="p">,</span> <span class="n">AccountOpenedDomainEventHandler</span><span class="p">(</span><span class="n">publisher</span><span class="p">,</span> <span class="n">scheduler</span><span class="p">))</span>
 
+<span class="n">unit_of_work</span> <span class="o">=</span> <span class="n">SqlAlchemyUnitOfWork</span><span class="p">(</span><span class="n">session_factory</span><span class="p">)</span>  <span class="c1"># keeps its session in a ContextVar</span>
 <span class="n">account_repo</span> <span class="o">=</span> <span class="n">DomainEventPublishingRepository</span><span class="p">(</span>
-    <span class="n">SqlAlchemyBankAccountRepository</span><span class="p">(</span><span class="n">session</span><span class="p">),</span>
+    <span class="n">SqlAlchemyBankAccountRepository</span><span class="p">(</span><span class="n">unit_of_work</span><span class="p">),</span>  <span class="c1"># writes through the current session</span>
     <span class="n">event_bus</span><span class="p">,</span>
 <span class="p">)</span>
 
@@ -2750,11 +2831,12 @@
 <span class="n">command_bus</span> <span class="o">=</span> <span class="p">(</span>
     <span class="n">CommandBusBuilder</span><span class="p">(</span><span class="n">registry</span><span class="p">)</span>
     <span class="o">.</span><span class="n">register</span><span class="p">(</span><span class="n">OpenAccountCommand</span><span class="p">,</span> <span class="n">OpenAccountHandler</span><span class="p">(</span><span class="n">account_repo</span><span class="p">))</span>
-    <span class="o">.</span><span class="n">with_transaction</span><span class="p">(</span><span class="n">uow</span><span class="p">)</span>
+    <span class="o">.</span><span class="n">with_transaction</span><span class="p">(</span><span class="n">unit_of_work</span><span class="p">)</span>
     <span class="o">.</span><span class="n">with_domain_event_coordination</span><span class="p">(</span><span class="n">event_bus</span><span class="p">)</span>
     <span class="o">.</span><span class="n">build</span><span class="p">()</span>
 <span class="p">)</span>
 </code></pre></div>
+<p><code>SqlAlchemyUnitOfWork</code> and <code>SqlAlchemyBankAccountRepository</code> stand for the project's own adapters; their shape depends on the database and driver. <code>TransactionalCommandBus</code> enters the same unit of work instance on every dispatch, so the instance keeps the open session per execution context (a <code>ContextVar</code>), never in an attribute; repositories and outbox repositories get the current session from it. <code>docs/examples/bank_account/infrastructure/in_memory_unit_of_work.py</code> shows the shape with staged in-memory writes.</p>
 <p><code>dispatch()</code> processes the buffered events; <code>discard()</code> clears without processing. The buffer is a <code>dict[str, DomainEvent]</code> keyed by <code>event.id</code> — saving the same aggregate twice does not duplicate events. The buffer is isolated per <code>contextvars</code> context (lazily created on first use), so a single <code>DeferredDomainEventBus</code> instance can be safely constructed once and reused across concurrent <code>asyncio</code> tasks or threads — e.g. a process-level singleton reused across warm invocations of a serverless function — without events from one invocation leaking into another's <code>dispatch()</code>/<code>discard()</code>. <code>_handlers</code> registered via <code>subscribe()</code> remain shared across all contexts, since they are static wiring, not per-request state.</p>
 <h3 id="inmemory-implementations-tests">InMemory implementations (tests)</h3>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">seedwork.testing</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
@@ -2802,7 +2884,17 @@
 <tr>
 <td>Value Object</td>
 <td><code>PascalCase</code></td>
-<td><code>Money</code>, <code>BankAccountId</code></td>
+<td><code>Money</code>, <code>Email</code></td>
+</tr>
+<tr>
+<td>Typed identifier</td>
+<td><code>NewType</code></td>
+<td><code>BankAccountId = NewType("BankAccountId", str)</code></td>
+</tr>
+<tr>
+<td>Domain Error</td>
+<td><code>PascalCase</code> + <code>Error</code>, one module each</td>
+<td><code>InsufficientFundsError</code> in <code>insufficient_funds_error.py</code></td>
 </tr>
 <tr>
 <td>Domain Event</td>
@@ -2855,6 +2947,16 @@
 <td><code>SendWelcomeEmailTask</code></td>
 </tr>
 <tr>
+<td>Background Task type</td>
+<td><code>&lt;context&gt;.&lt;imperative-kebab-case&gt;</code></td>
+<td><code>bank-account.send-welcome-email</code></td>
+</tr>
+<tr>
+<td>Integration Event type</td>
+<td><code>&lt;context&gt;.&lt;past_tense_snake_case&gt;</code></td>
+<td><code>bank_account.account_opened</code></td>
+</tr>
+<tr>
 <td>Background Task Payload</td>
 <td>Imperative + <code>TaskPayload</code> suffix</td>
 <td><code>SendWelcomeEmailTaskPayload</code></td>
@@ -2885,7 +2987,7 @@
 <h2 id="design-decisions">Design decisions</h2>
 <h3 id="protocols-over-abcs">Protocols over ABCs</h3>
 <p>Python ABCs enforce implementation via <code>isinstance</code> checks. <code>Protocol</code> achieves structural subtyping — the implementor never imports the port. This is the correct dependency-inversion direction for hexagonal architecture.</p>
-<p>Use ABCs only when a base class carries shared, non-trivial logic (e.g., <code>BaseBackgroundTask</code>, <code>BaseDomainEvent</code>, <code>AggregateRoot</code>).</p>
+<p>Use base classes only when they carry shared, non-trivial logic: <code>Entity</code>, <code>AggregateRoot</code> and <code>ValueObject</code> (ABCs with the validation hook and equality), and the <code>BaseDomainEvent</code>, <code>BaseIntegrationEvent</code> and <code>BaseBackgroundTask</code> dataclasses (default <code>id</code> and timestamps).</p>
 <div class="highlight"><pre><span></span><code><span class="c1"># Port — Protocol, zero coupling to domain</span>
 <span class="c1"># &#39;pass&#39; body: Repository[BankAccountId, BankAccount] already carries the contract</span>
 <span class="k">class</span><span class="w"> </span><span class="nc">BankAccountRepository</span><span class="p">(</span><span class="n">Repository</span><span class="p">[</span><span class="n">BankAccountId</span><span class="p">,</span> <span class="n">BankAccount</span><span class="p">],</span> <span class="n">Protocol</span><span class="p">):</span>
@@ -2904,7 +3006,7 @@
 <span class="n">T_contra</span> <span class="o">=</span> <span class="n">TypeVar</span><span class="p">(</span><span class="s2">&quot;T_contra&quot;</span><span class="p">,</span> <span class="n">contravariant</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
 
 <span class="k">class</span><span class="w"> </span><span class="nc">QueryHandler</span><span class="p">(</span><span class="n">Protocol</span><span class="p">[</span><span class="n">T_contra</span><span class="p">,</span> <span class="n">T_co</span><span class="p">]):</span>
-    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">handle</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">query</span><span class="p">:</span> <span class="n">T_contra</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">T_co</span><span class="p">:</span> <span class="o">...</span>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">handle</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">query</span><span class="p">:</span> <span class="n">T_contra</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">T_co</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span> <span class="o">...</span>
 </code></pre></div>
 <h3 id="spy-interfaces-for-testing">Spy interfaces for testing</h3>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Protocol</span><span class="p">,</span> <span class="n">runtime_checkable</span>

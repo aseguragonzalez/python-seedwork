@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+import pytest
 from bank_account.application.open_account.open_account_command import OpenAccountCommand
 from bank_account.application.open_account.open_account_handler import OpenAccountHandler
 from bank_account.domain.bank_account_id import BankAccountId
@@ -7,12 +10,14 @@ from bank_account.domain.money import Money
 from bank_account.infrastructure.in_memory_bank_account_repository import (
     InMemoryBankAccountRepository,
 )
+from bank_account.infrastructure.in_memory_unit_of_work import InMemoryUnitOfWork
 
+from seedwork.application.validation_errors import ValidationErrors
 from seedwork.infrastructure import DeferredDomainEventBus, DomainEventPublishingRepository
 
 
 async def test_open_account_saves_account_with_initial_balance() -> None:
-    inner_repo = InMemoryBankAccountRepository()
+    inner_repo = InMemoryBankAccountRepository(InMemoryUnitOfWork())
     event_bus = DeferredDomainEventBus()
     repo: BankAccountRepository = DomainEventPublishingRepository(inner_repo, event_bus)
     handler = OpenAccountHandler(repo)
@@ -37,7 +42,7 @@ async def test_open_account_dispatches_account_opened_event() -> None:
         async def handle(self, event: AccountOpened) -> None:
             published.append(event)
 
-    inner_repo = InMemoryBankAccountRepository()
+    inner_repo = InMemoryBankAccountRepository(InMemoryUnitOfWork())
     event_bus = DeferredDomainEventBus()
     event_bus.subscribe(AccountOpened, SpyHandler())
     repo: BankAccountRepository = DomainEventPublishingRepository(inner_repo, event_bus)
@@ -52,3 +57,13 @@ async def test_open_account_dispatches_account_opened_event() -> None:
 
     assert len(published) == 1
     assert isinstance(published[0], AccountOpened)
+
+
+def test_open_account_command_rejects_missing_ids() -> None:
+    with pytest.raises(ValidationErrors) as raised:
+        OpenAccountCommand(account_id="", owner_id="", initial_balance=1.0, currency="EUR")
+
+    assert [error.code for error in raised.value.errors] == [
+        "ACCOUNT_ID_REQUIRED",
+        "OWNER_ID_REQUIRED",
+    ]

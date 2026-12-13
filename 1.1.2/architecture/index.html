@@ -1210,15 +1210,15 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#43-minimum-recommended-fields" class="md-nav__link">
+  <a href="#43-fields" class="md-nav__link">
     <span class="md-ellipsis">
       
-        4.3 Minimum Recommended Fields
+        4.3 Fields
       
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="4.3 Minimum Recommended Fields">
+    <nav class="md-nav" aria-label="4.3 Fields">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
@@ -2071,15 +2071,15 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#43-minimum-recommended-fields" class="md-nav__link">
+  <a href="#43-fields" class="md-nav__link">
     <span class="md-ellipsis">
       
-        4.3 Minimum Recommended Fields
+        4.3 Fields
       
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="4.3 Minimum Recommended Fields">
+    <nav class="md-nav" aria-label="4.3 Fields">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
@@ -2248,14 +2248,15 @@
 <h4 id="key-points">Key points</h4>
 <ul>
 <li>Stateless. No business logic, no domain knowledge.</li>
-<li>Commands and Queries are plain frozen dataclasses. Domain value validation is enforced in <code>__post_init__</code> of Value Objects and Entities — controllers do not validate.</li>
+<li>Commands and Queries are frozen dataclasses that check their input shape in <code>__post_init__</code> (raising <code>ValidationErrors</code>); domain rules are enforced by value objects and entities in <code>validate()</code>. Controllers do not validate.</li>
+<li>Building a command or query can raise <code>ValidationErrors</code> — before the bus, so the controller maps it (→ 400).</li>
 <li>Dispatches to <code>CommandBus</code> for writes (returns <code>Result</code>) and <code>QueryBus</code> for reads (returns <code>TResult | None</code>).</li>
 <li>Maps <code>Result.failed</code> → 4xx. Maps <code>None</code> → 404. Infrastructure exceptions → 5xx via a global error handler.</li>
 </ul>
 <h4 id="do">Do</h4>
 <ul>
 <li>Keep controllers thin: parse → dispatch → map response.</li>
-<li>Let the bus stack handle validation, transactions, and domain event coordination.</li>
+<li>Let the bus stack handle transactions and domain event coordination.</li>
 </ul>
 <h4 id="dont">Don't</h4>
 <ul>
@@ -2280,7 +2281,7 @@
 <h4 id="dont_1">Don't</h4>
 <ul>
 <li>Write to the outbox outside of the command transaction.</li>
-<li>Share a transaction across multiple commands or aggregate roots.</li>
+<li>Share a transaction across multiple commands.</li>
 </ul>
 <hr />
 <h3 id="23-subscriber">2.3 Subscriber</h3>
@@ -2443,7 +2444,7 @@
 <p>The outbox record is marked <code>delivered</code> once the task queue broker <strong>confirms the enqueue</strong> — not when the <code>TaskHandler</code> finishes. From that point, the task queue system owns the task and is responsible for its own delivery guarantees, retries, and DLQ. This is the same contract as the Publisher with integration events: the outbox's responsibility ends when the destination confirms receipt.</p>
 <p>Use Strategy B when you need features the simple polling loop cannot provide: advanced scheduling, priority queues, rate limiting, concurrency controls, or worker autoscaling.</p>
 <blockquote>
-<p>Do not bypass the outbox by publishing tasks directly into the queue from the command handler. The atomicity guarantee is lost if the service crashes after publishing but before committing the transaction.</p>
+<p>Do not bypass the outbox by publishing tasks directly into the queue from a handler. The atomicity guarantee is lost if the service crashes after publishing but before committing the transaction.</p>
 </blockquote>
 <h4 id="do_6">Do</h4>
 <ul>
@@ -2462,7 +2463,7 @@
 <h3 id="31-outbox-pattern">3.1 Outbox Pattern</h3>
 <p>The outbox pattern <strong>guarantees atomicity between a business state change and the intent to deliver an event or task</strong>.</p>
 <pre class="mermaid"><code>sequenceDiagram
-    participant Handler as CommandHandler
+    participant Handler as Command + DomainEventHandler
     participant DB as Database
     participant Publisher as Publisher / Worker
     participant Dest as Broker / TaskHandler
@@ -2497,7 +2498,7 @@
 <ul>
 <li>Actual broker delivery (Publisher process).</li>
 <li>Background task execution (Worker process).</li>
-<li>Read operations (<code>findById</code>, read repositories) — they participate in the transaction for consistency but do not require it for correctness.</li>
+<li>Read operations (<code>find_by_id</code>, read repositories) — they participate in the transaction for consistency but do not require it for correctness.</li>
 </ul>
 <h4 id="do_7">Do</h4>
 <ul>
@@ -2592,69 +2593,93 @@
 <p>Two fields make the chain reconstructable:</p>
 <ul>
 <li><strong><code>correlation_id</code></strong> — the ID of the originating operation (typically the first HTTP request or incoming integration event). Constant throughout the entire chain. Answers: <em>what user action caused this?</em></li>
-<li><strong><code>causation_id</code></strong> — the ID of the direct parent event, command, or task that caused this one. Changes at each step. Answers: <em>what immediately triggered this?</em></li>
+<li><strong><code>causation_id</code></strong> — the <code>id</code> of the direct parent: the domain event, incoming integration event or task that caused this one. Changes at each step. Answers: <em>what immediately triggered this?</em></li>
 </ul>
+<p>Only <code>IntegrationEvent</code> and <code>BackgroundTask</code> carry these fields. Commands have no <code>id</code> and domain events stay in-process, so neither carries tracing fields: the correlation ID lives in the execution context (a <code>ContextVar</code>) for the duration of the operation.</p>
 <h3 id="42-propagation-rules">4.2 Propagation Rules</h3>
-<div class="highlight"><pre><span></span><code>HTTP Request (correlation_id = X, causation_id = X)
-  └── Command dispatched
-        └── DomainEvent emitted        (correlation_id = X, causation_id = command.id)
-              └── IntegrationEvent published  (correlation_id = X, causation_id = domainEvent.id)
-                    └── BackgroundTask scheduled  (correlation_id = X, causation_id = domainEvent.id)
+<div class="highlight"><pre><span></span><code>Entry point: HTTP request, incoming integration event, webhook, cron tick
+  sets correlation_id = X in the execution context
+  └── Command dispatched                       (no tracing fields)
+        └── DomainEvent emitted                (id = E; no tracing fields)
+              ├── IntegrationEvent published   (correlation_id = X, causation_id = E)
+              └── BackgroundTask scheduled     (correlation_id = X, causation_id = E)
 </code></pre></div>
 <h4 id="rules">Rules</h4>
 <ul>
-<li><code>correlation_id</code> is <strong>always</strong> inherited from the parent — it never changes within a chain.</li>
-<li><code>causation_id</code> is the <code>id</code> of the immediate parent (the event, command, or task that triggered this one).</li>
-<li>If there is no parent (e.g. a cron job or a DLQ re-queue), generate a new <code>correlation_id</code> and set <code>causation_id</code> to the trigger ID.</li>
+<li>The entry point sets <code>correlation_id</code> once: from the incoming request's trace or correlation header, from the incoming integration event's <code>correlation_id</code>, or a new ID when there is no parent (a cron tick).</li>
+<li>Every integration event and task created during the operation reads <code>correlation_id</code> from the execution context — it never changes within a chain.</li>
+<li><code>causation_id</code> is the <code>id</code> of the immediate parent: the domain event that a <code>DomainEventHandler</code> reacts to, or the incoming event an entry point handles.</li>
+<li>An integration event built from a domain event reuses its <code>aggregate_id</code> and, when the fact's time matters to consumers, its <code>occurred_at</code>.</li>
 </ul>
-<h3 id="43-minimum-recommended-fields">4.3 Minimum Recommended Fields</h3>
-<p>Every integration event, background task, and structured log entry should carry:</p>
+<h3 id="43-fields">4.3 Fields</h3>
+<p>What the package's types carry:</p>
 <table>
 <thead>
 <tr>
 <th>Field</th>
-<th>Type</th>
+<th><code>IntegrationEvent</code></th>
+<th><code>BackgroundTask</code></th>
 <th>Description</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td><code>id</code></td>
-<td>UUID</td>
-<td>Unique identifier of this event/task/log entry</td>
-</tr>
-<tr>
-<td><code>correlation_id</code></td>
-<td>UUID</td>
-<td>Originating operation identifier</td>
-</tr>
-<tr>
-<td><code>causation_id</code></td>
-<td>UUID</td>
-<td>Direct parent identifier</td>
-</tr>
-<tr>
-<td><code>occurred_at</code></td>
-<td>ISO-8601</td>
-<td>When the fact occurred</td>
+<td>yes</td>
+<td>yes</td>
+<td>UUID, generated by default; the deduplication key</td>
 </tr>
 <tr>
 <td><code>type</code></td>
-<td>string</td>
-<td>Event or task type discriminator</td>
+<td>yes</td>
+<td>yes</td>
+<td>Discriminator, namespaced by context (<code>bank_account.account_opened</code>)</td>
 </tr>
 <tr>
 <td><code>version</code></td>
-<td>string</td>
+<td>yes</td>
+<td>—</td>
 <td>Schema version (<code>"1"</code>, <code>"2"</code>)</td>
 </tr>
 <tr>
-<td><code>source</code></td>
-<td>string</td>
-<td>Service that emitted this event</td>
+<td><code>occurred_at</code></td>
+<td>yes</td>
+<td>—</td>
+<td>When the fact occurred</td>
+</tr>
+<tr>
+<td><code>aggregate_id</code></td>
+<td>yes</td>
+<td>—</td>
+<td>The aggregate the fact is about</td>
+</tr>
+<tr>
+<td><code>payload</code></td>
+<td>yes</td>
+<td>yes</td>
+<td>Serializable data (primitives only)</td>
+</tr>
+<tr>
+<td><code>correlation_id</code></td>
+<td>yes</td>
+<td>yes</td>
+<td>Originating operation</td>
+</tr>
+<tr>
+<td><code>causation_id</code></td>
+<td>optional</td>
+<td>optional</td>
+<td>Direct parent</td>
+</tr>
+<tr>
+<td><code>metadata</code></td>
+<td>optional</td>
+<td>optional</td>
+<td><code>dict[str, str]</code> for anything else (tenant, user, origin)</td>
 </tr>
 </tbody>
 </table>
+<p>There is no <code>source</code> field: the <code>type</code> namespace names the emitting context, and anything else a consumer needs goes in <code>metadata</code>. Structured log entries carry <code>correlation_id</code> and <code>causation_id</code> as fields too.</p>
 <h4 id="do_10">Do</h4>
 <ul>
 <li>Propagate <code>correlation_id</code> through every integration event, background task, and log statement in the chain.</li>

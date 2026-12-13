@@ -2625,6 +2625,7 @@
 <ul>
 <li>Import infrastructure types from application or domain.</li>
 <li>Let framework annotations or database types leak into domain objects.</li>
+<li>Re-export a layer's modules from its <code>__init__.py</code>. It imports every module it names whenever any one of them is imported; import from the defining module instead. (A library's public API packages, such as <code>seedwork</code> and <code>seedwork.testing</code>, are its exports, not layer re-exports.)</li>
 </ul>
 <hr />
 <h2 id="2-domain-components">2. Domain Components</h2>
@@ -2819,7 +2820,7 @@
 <h4 id="key-points_9">Key points</h4>
 <ul>
 <li>Wraps the entire command handler execution: aggregate load, domain method call, save, domain event dispatch — all inside one transaction.</li>
-<li>On commit: all changes persist and domain event handlers execute.</li>
+<li>Domain event handlers execute before the commit, inside the transaction; on commit all changes persist, theirs included.</li>
 <li>On rollback: no state persisted, no events published.</li>
 <li>If the command handler raises <code>DomainError</code>, the bus converts it to <code>Result.failed()</code>, domain events are discarded, and the transaction rolls back — any write the handler made before the rejection is not persisted. The caller still receives the failed <code>Result</code>, not an exception.</li>
 <li>The transaction boundary is the command. Never let a transaction span multiple commands.</li>
@@ -2832,7 +2833,7 @@
 <h4 id="dont_10">Don't</h4>
 <ul>
 <li>Open a transaction manually in a handler.</li>
-<li>Span a transaction across multiple aggregate roots or multiple commands.</li>
+<li>Span a transaction across multiple commands. (Domain event handlers may change other aggregates of the same module inside the command's transaction.)</li>
 </ul>
 <hr />
 <h3 id="34-application-ports-outbound">3.4 Application Ports (Outbound)</h3>
@@ -2856,7 +2857,11 @@
 </ul>
 <h4 id="do_11">Do</h4>
 <ul>
-<li>Call <code>IntegrationEventPublisher.publish</code> and <code>TaskScheduler.schedule</code> from command handlers or domain event handlers — never from the domain layer.</li>
+<li>Write integration events and tasks to the outbox inside the command's transaction. Nothing is promoted automatically: a domain event leaves the module only when a handler translates it.</li>
+<li>When the command changes an aggregate, the domain event handler that reacts to that aggregate's domain event publishes the integration event or schedules the task.</li>
+<li>When the command changes no aggregate (a stateless request such as sending a password reset email, an erasure that deletes the aggregate, a fan-out that splits work into tasks), the command handler publishes or schedules directly.</li>
+<li>Route every side effect outside the database through a background task, so it happens only after commit.</li>
+<li>Never call either port from the domain layer.</li>
 </ul>
 <h4 id="dont_11">Don't</h4>
 <ul>
@@ -2936,7 +2941,7 @@
     participant IEP as IntegrationEventPublisher
     participant TS as TaskScheduler
 
-    Note over API: create command&lt;br/&gt;(domain values validated in __post_init__)
+    Note over API: create command&lt;br/&gt;(input shape checked in __post_init__)
     API-&gt;&gt;Bus: dispatch(command)
     Note over Bus: 1. begin transaction
     Bus-&gt;&gt;Handler: handle(command)
@@ -2965,7 +2970,7 @@
     participant Handler as QueryHandler
     participant ReadRepo as ReadRepository
 
-    Note over API: create query&lt;br/&gt;(domain values validated in __post_init__)
+    Note over API: create query&lt;br/&gt;(input shape checked in __post_init__)
     API-&gt;&gt;Bus: ask(query)
     Bus-&gt;&gt;Handler: handle(query)
     Handler-&gt;&gt;ReadRepo: find projection
@@ -2999,7 +3004,7 @@
 </tr>
 <tr>
 <td><strong>Audience</strong></td>
-<td>Other aggregates within the same bounded context</td>
+<td>Handlers in the same module (bounded context)</td>
 </tr>
 </tbody>
 </table>
@@ -3009,6 +3014,8 @@
 <li>Handlers run within the same transaction as the command — if the transaction rolls back, their effects are not persisted.</li>
 <li>The <code>DomainEventPublishingRepository</code> decorator publishes events automatically after <code>save</code>. Handlers are unaware of the publishing mechanism.</li>
 <li>The deferred bus (<code>DeferredDomainEventBus</code>) buffers events and dispatches them after the command handler completes but before the transaction commits. Idempotent by event ID — saving the same aggregate twice in one transaction does not duplicate events. The buffer is isolated per <code>contextvars</code> context, so one <code>DeferredDomainEventBus</code> instance is safe to share across concurrent invocations (e.g. a process-level singleton in a serverless function).</li>
+<li>A domain event handler may load and change another aggregate of the same module, in the same transaction. To reach another module, it publishes an integration event; it never changes another module's aggregate.</li>
+<li>The aggregates it saves raise further domain events. Today <code>DeferredDomainEventBus</code> does not dispatch them in the same command (see the component reference); dispatching them in further rounds is tracked in <a href="https://github.com/aseguragonzalez/python-seedwork/issues/139">python-seedwork#139</a>.</li>
 </ul>
 <h4 id="do_14">Do</h4>
 <ul>
@@ -3057,9 +3064,9 @@
 </ul>
 <h4 id="do_15">Do</h4>
 <ul>
-<li>Publish integration events from domain event handlers (reacting to a domain fact).</li>
+<li>Publish integration events from the domain event handler that reacts to the changed aggregate, or from the command handler when the command changes no aggregate (see 3.4).</li>
 <li>Version integration events from day one. Even <code>v1</code> is a version.</li>
-<li>Include <code>correlation_id</code> from the originating command.</li>
+<li>Include the <code>correlation_id</code> of the execution context (set at the entry point) and the triggering domain event's <code>id</code> as <code>causation_id</code>.</li>
 </ul>
 <h4 id="dont_15">Don't</h4>
 <ul>
@@ -3120,11 +3127,14 @@
     │
     ├── Does another bounded context need to know?
     │   └── YES → Also publish an Integration Event
-    │              (from a DomainEventHandler)
+    │              (from the DomainEventHandler)
     │
     └── Does work need to happen asynchronously within this service?
         └── YES → Schedule a Background Task
-                   (from a DomainEventHandler)
+                   (from the DomainEventHandler)
+
+No aggregate changed (stateless request, erasure, fan-out)?
+└── The command handler publishes or schedules directly (see 3.4)
 </code></pre></div>
 <h4 id="concrete-examples">Concrete examples</h4>
 <table>
@@ -3163,9 +3173,9 @@
 </table>
 <hr />
 <h3 id="45-cross-cutting-concerns">4.5 Cross-cutting Concerns</h3>
-<p><strong>Naming</strong> — all three use past tense and business language. The name must be meaningful to a non-technical stakeholder without explanation.</p>
+<p><strong>Naming</strong> — all three use business language that a non-technical stakeholder understands without explanation. Domain and integration events are facts, so they use the past tense (<code>AccountOpened</code>); a background task is an instruction to do work, so it is imperative (<code>SendWelcomeEmailTask</code>, type <code>bank-account.send-welcome-email</code>).</p>
 <p><strong>Idempotency</strong> — at-least-once delivery is the default. Every domain event handler, integration event consumer, and task handler must handle duplicates. Use the event/task <code>id</code> as the deduplication key.</p>
-<p><strong>Traceability</strong> — propagate <code>correlation_id</code> from the originating command through every downstream event and task. Use <code>causation_id</code> to record the ID of the event or command that directly caused this one. These two fields are what make distributed traces reconstructable.</p>
+<p><strong>Traceability</strong> — the entry point sets <code>correlation_id</code> in the execution context, and every integration event and task created in that chain reads it from there (commands and domain events carry no tracing fields). Use <code>causation_id</code> to record the <code>id</code> of the event or task that directly caused this one. These two fields are what make distributed traces reconstructable.</p>
 <hr />
 <h2 id="5-references">5. References</h2>
 <ul>

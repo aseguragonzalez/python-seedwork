@@ -710,21 +710,26 @@
 <tr>
 <td>Domain</td>
 <td><code>seedwork.domain</code></td>
-<td><code>Entity</code>, <code>AggregateRoot</code>, <code>ValueObject</code>, <code>DomainEvent</code>, <code>DomainEventRecord</code>, <code>DomainError</code>, <code>Repository</code>, <code>UnitOfWork</code></td>
+<td><code>Entity</code>, <code>NullEntityIdError</code>, <code>AggregateRoot</code>, <code>ValueObject</code>, <code>DomainEvent</code>, <code>BaseDomainEvent[TPayload]</code>, <code>DomainError</code>, <code>Repository</code>, <code>UnitOfWork</code></td>
 </tr>
 <tr>
 <td>Application</td>
 <td><code>seedwork.application</code></td>
-<td><code>Command</code>, <code>Query[TResult]</code>, <code>CommandHandler</code>, <code>QueryHandler</code>, <code>CommandBus</code>, <code>QueryBus</code>, <code>Result</code>, <code>DomainEventBusPublisher</code>, <code>DomainEventBusSubscriber</code>, <code>DomainEventBus</code>, <code>DomainEventHandler</code>, <code>BaseIntegrationEvent[TPayload]</code>, <code>IntegrationEvent[TPayload]</code>, <code>IntegrationEventPublisher</code>, <code>IntegrationEventHandler</code>, <code>BackgroundTask[TPayload]</code>, <code>TaskScheduler</code></td>
+<td><code>Command</code>, <code>CommandHandler</code>, <code>CommandBus</code>, <code>CommandBusMiddleware</code>, <code>Result</code>, <code>ResultError</code>, <code>Query[TResult]</code>, <code>QueryHandler</code>, <code>QueryBus</code>, <code>QueryBusMiddleware</code>, <code>DomainEventBusPublisher</code>, <code>DomainEventBusSubscriber</code>, <code>DomainEventBus</code>, <code>DomainEventHandler</code>, <code>BaseIntegrationEvent[TPayload]</code>, <code>IntegrationEvent[TPayload]</code>, <code>IntegrationEventPublisher</code>, <code>IntegrationEventHandler</code>, <code>BackgroundTask[TPayload]</code>, <code>BaseBackgroundTask[TPayload]</code>, <code>TaskScheduler</code>, <code>TaskHandler</code>, <code>ValidationErrors</code>, <code>ValidationErrorDetail</code></td>
 </tr>
 <tr>
 <td>Infrastructure</td>
 <td><code>seedwork.infrastructure</code></td>
-<td><code>RegistryCommandBus</code>, <code>RegistryQueryBus</code>, <code>TransactionalCommandBus</code>, <code>DomainEventCoordinatorCommandBus</code>, <code>CommandBusBuilder</code>, <code>QueryBusBuilder</code>, <code>DeferredDomainEventBus</code>, <code>DomainEventPublishingRepository</code>, <code>InMemoryRepository</code></td>
+<td><code>RegistryCommandBus</code>, <code>RegistryQueryBus</code>, <code>TransactionalCommandBus</code>, <code>DomainEventCoordinatorCommandBus</code>, <code>CommandBusBuilder</code>, <code>QueryBusBuilder</code>, <code>DeferredDomainEventBus</code>, <code>DomainEventPublishingRepository</code>, <code>OutboxIntegrationEventPublisher</code>, <code>IntegrationEventOutboxRepository</code>, <code>IntegrationEventOutboxRecord</code>, <code>OutboxStatus</code>, <code>OutboxTaskScheduler</code>, <code>TaskOutboxRepository</code>, <code>TaskOutboxRecord</code>, <code>TaskOutboxStatus</code></td>
+</tr>
+<tr>
+<td>Testing</td>
+<td><code>seedwork.testing</code></td>
+<td><code>InMemoryRepository</code>, <code>InMemoryIntegrationEventPublisher</code>, <code>InMemoryTaskScheduler</code>, <code>InMemoryIntegrationEventOutboxRepository</code>, <code>InMemoryTaskOutboxRepository</code> and their <code>*Spy</code> protocols — for tests only</td>
 </tr>
 </tbody>
 </table>
-<p>All components are re-exported from the top-level <code>seedwork</code> package.</p>
+<p>All components except the testing layer are re-exported from the top-level <code>seedwork</code> package.</p>
 <h2 id="installation">Installation</h2>
 <div class="highlight"><pre><span></span><code>pip<span class="w"> </span>install<span class="w"> </span>python-seedwork
 </code></pre></div>

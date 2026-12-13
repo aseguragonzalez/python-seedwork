@@ -1352,7 +1352,7 @@
 
 
 <h1 id="component-reference">Component Reference</h1>
-<p>All components are exported from the package root (<code>seedwork</code>), except the testing layer, which is exported from <code>seedwork.testing</code> and is for use in consumer tests only — never import it from production code.</p>
+<p>All components are exported from the package root (<code>seedwork</code>) and from their layer package (<code>seedwork.domain</code>, <code>seedwork.application</code>, <code>seedwork.infrastructure</code>), except the testing layer, which is exported from <code>seedwork.testing</code> only and is for tests — never import it from production code.</p>
 <hr />
 <h2 id="domain-layer">Domain layer</h2>
 <h3 id="entitytid"><code>Entity[TId]</code></h3>
@@ -1371,13 +1371,14 @@
 <h3 id="valueobject"><code>ValueObject</code></h3>
 <ul>
 <li><strong>Role:</strong> Immutable domain concept defined entirely by its attributes. Subclass as <code>@dataclass(frozen=True, kw_only=True)</code>. Equality and hashing are structural — delegated to the dataclass.</li>
-<li><strong>Usage:</strong> Declare fields directly on the subclass. Override <code>validate() -&gt; None</code> for invariant checks — <code>ValueObject.__post_init__</code> calls it automatically, and the default implementation is a no-op, so overriding is optional (unlike <code>Entity</code>, which makes it abstract). Raise a <code>DomainError</code> subclass on invalid input (co-located in the same file). All fields are keyword-only.</li>
+<li><strong>Usage:</strong> Declare fields directly on the subclass. Override <code>validate() -&gt; None</code> for invariant checks — <code>ValueObject.__post_init__</code> calls it automatically, and the default implementation is a no-op, so overriding is optional (unlike <code>Entity</code>, which makes it abstract). Raise a <code>DomainError</code> subclass on invalid input (one module per error, e.g. <code>domain/errors/negative_amount_error.py</code>). All fields are keyword-only.</li>
 </ul>
 <h3 id="domainevent-basedomaineventtpayload"><code>DomainEvent</code> / <code>BaseDomainEvent[TPayload]</code></h3>
 <ul>
 <li><code>DomainEvent</code> — Protocol defining the structural interface for domain events: <code>id: str</code>, <code>occurred_at: datetime</code> and <code>aggregate_id: str</code>.</li>
 <li><code>BaseDomainEvent[TPayload]</code> — frozen, keyword-only dataclass. Declares <code>payload: TPayload</code> and <code>aggregate_id: str</code> (both <strong>required</strong>, no defaults), then <code>id: str</code> (defaults to a UUID) and <code>occurred_at: datetime</code> (defaults to UTC now).</li>
 <li><strong>Pattern:</strong> define a frozen payload dataclass, then a frozen event extending <code>BaseDomainEvent[Payload]</code> with a <code>create()</code> classmethod that takes plain data and builds the payload internally. Name events in past tense. Keep payload fields primitive (serializable).</li>
+<li>Handlers are looked up by the event's exact class (<code>type(event)</code>): a handler subscribed to a base class does not receive its subclasses.</li>
 </ul>
 <div class="highlight"><pre><span></span><code><span class="nd">@dataclass</span><span class="p">(</span><span class="n">frozen</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">kw_only</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
 <span class="k">class</span><span class="w"> </span><span class="nc">MoneyDepositedPayload</span><span class="p">:</span>
@@ -1401,6 +1402,8 @@
 <h3 id="unitofwork"><code>UnitOfWork</code></h3>
 <ul>
 <li><strong>Protocol</strong> (structural — no inheritance required). Implementations must provide <code>__aenter__(self) -&gt; Self</code> and <code>__aexit__(self, exc_type, exc_val, exc_tb) -&gt; None</code>. <code>__aexit__</code> should commit when <code>exc_type is None</code> and roll back otherwise — <code>TransactionalCommandBus</code> relies on this contract. If the commit itself fails, the exception propagates to the caller.</li>
+<li><code>__aexit__</code> must not suppress the exception (return <code>None</code>/<code>False</code>): <code>TransactionalCommandBus</code> rolls back a failed <code>Result</code> by raising inside the block, so a suppressing <code>__aexit__</code> makes <code>dispatch()</code> return <code>None</code>.</li>
+<li><code>TransactionalCommandBus</code> enters the same instance on every dispatch, so it must keep its session (connection, transaction, staged writes) per execution context — e.g. in a <code>ContextVar</code> — not in an instance attribute; otherwise concurrent commands share one transaction. See <code>examples/bank_account/infrastructure/in_memory_unit_of_work.py</code>.</li>
 </ul>
 <h3 id="domainerror"><code>DomainError</code></h3>
 <ul>
@@ -1417,13 +1420,13 @@
 </ul>
 <h3 id="command-commandbus-commandhandlertcommand"><code>Command</code> / <code>CommandBus</code> / <code>CommandHandler[TCommand]</code></h3>
 <ul>
-<li><code>Command</code> — frozen dataclass base. Subclass as <code>@dataclass(frozen=True, kw_only=True)</code> and declare fields directly.</li>
+<li><code>Command</code> — frozen dataclass base with no fields and no validation hook. Subclass as <code>@dataclass(frozen=True, kw_only=True)</code> and declare fields directly; check input shape in <code>__post_init__</code> and raise <code>ValidationErrors</code>.</li>
 <li><code>CommandHandler[TCommand]</code> — Protocol. <code>handle(self, command: TCommand) -&gt; None</code> (async). The method must be named <code>handle</code> — buses call it structurally, so a differently named method fails silently at dispatch time rather than at class definition.</li>
 <li><code>CommandBus</code> — Protocol. <code>dispatch(self, command: Command) -&gt; Result</code> (async).</li>
 </ul>
 <h3 id="querytresult-querybus-queryhandlertquery-tresult"><code>Query[TResult]</code> / <code>QueryBus</code> / <code>QueryHandler[TQuery, TResult]</code></h3>
 <ul>
-<li><code>Query[TResult]</code> — generic frozen dataclass base. Subclass as <code>@dataclass(frozen=True, kw_only=True)</code> and declare the result type as a type parameter: <code>class MyQuery(Query[MyResponse])</code>.</li>
+<li><code>Query[TResult]</code> — generic frozen dataclass base. Subclass as <code>@dataclass(frozen=True, kw_only=True)</code> and declare the result type as a type parameter: <code>class MyQuery(Query[MyResponse])</code>. Validate input in <code>__post_init__</code>: the query bus converts no exception into a result.</li>
 <li><code>QueryHandler[TQuery, TResult]</code> — Protocol. <code>handle(self, query: TQuery) -&gt; TResult | None</code> (async). Return <code>None</code> to signal absence.</li>
 <li><code>QueryBus</code> — Protocol. <code>ask(self, query: Query[TResult]) -&gt; TResult | None</code> (async). The return type is inferred from the query's type parameter — no <code>Any</code>, no cast at the call site.</li>
 </ul>
@@ -1449,12 +1452,12 @@
 <li><code>BaseBackgroundTask[TPayload]</code> — frozen, keyword-only dataclass implementation of the same shape. <code>type</code>, <code>payload</code>, <code>correlation_id</code> are required; <code>id</code> defaults to a UUID; <code>causation_id</code>/<code>metadata</code> default to <code>None</code>.</li>
 <li><code>TaskScheduler</code> — Protocol. <code>schedule(self, task: BackgroundTask[Any]) -&gt; None</code> (async).</li>
 <li><code>TaskHandler[TTask]</code> — Protocol. <code>handle(self, task: TTask) -&gt; None</code> (async).</li>
-<li>Use for fire-and-forget side effects (e.g. sending an email) triggered from a domain event handler, dispatched through a <code>TaskScheduler</code> rather than performed inline.</li>
+<li>Use for side effects outside the database (e.g. sending an email), scheduled through a <code>TaskScheduler</code> inside the command's transaction rather than performed inline, so they happen only after commit. Scheduled by the domain event handler that reacts to the changed aggregate, or by the command handler when the command changes no aggregate.</li>
 </ul>
 <h3 id="validationerrordetail-validationerrors"><code>ValidationErrorDetail</code> / <code>ValidationErrors</code></h3>
 <ul>
 <li><code>ValidationErrorDetail</code> — frozen, keyword-only dataclass: <code>code: str</code>, <code>message: str</code>.</li>
-<li><code>ValidationErrors</code> — <code>Exception</code> subclass. Constructor <code>(errors: list[ValidationErrorDetail])</code>. Exposes <code>self.errors</code>. Use for input-shape validation at the application boundary (e.g. a command's fields), distinct from <code>DomainError</code>, which represents a broken domain invariant.</li>
+<li><code>ValidationErrors</code> — <code>Exception</code> subclass. Constructor <code>(errors: list[ValidationErrorDetail])</code>. Exposes <code>self.errors</code>. Use for input-shape validation at the application boundary (e.g. a command's fields), distinct from <code>DomainError</code>, which represents a broken domain invariant. It is raised while the entry point builds the command or query, before the bus, so the entry point handles it; no bus converts it into a <code>Result</code>. For the same reason a <code>DomainError</code> raised in a command's <code>__post_init__</code> reaches the entry point as an exception, not as <code>Result.failed</code>.</li>
 </ul>
 <hr />
 <h2 id="infrastructure-layer">Infrastructure layer</h2>
@@ -1463,11 +1466,14 @@
 <li>Routes commands to handlers via in-process registry keyed by command class.</li>
 <li><code>register(command_type, handler)</code>, <code>dispatch(command) -&gt; Result</code>.</li>
 <li>Catches <code>DomainError</code> and converts to <code>Result.failed</code>. All other exceptions propagate.</li>
+<li>Raises <code>KeyError</code> when no handler is registered for the command type. Routing is by exact class.</li>
 </ul>
 <div class="highlight"><pre><span></span><code><span class="n">bus</span> <span class="o">=</span> <span class="n">RegistryCommandBus</span><span class="p">()</span>
 <span class="n">bus</span><span class="o">.</span><span class="n">register</span><span class="p">(</span><span class="n">OpenAccountCommand</span><span class="p">,</span> <span class="n">OpenAccountHandler</span><span class="p">(</span><span class="n">repo</span><span class="p">))</span>
 
-<span class="n">result</span> <span class="o">=</span> <span class="k">await</span> <span class="n">bus</span><span class="o">.</span><span class="n">dispatch</span><span class="p">(</span><span class="n">OpenAccountCommand</span><span class="p">(</span><span class="n">account_id</span><span class="o">=</span><span class="s2">&quot;acc-1&quot;</span><span class="p">,</span> <span class="n">initial_balance</span><span class="o">=</span><span class="mf">100.0</span><span class="p">))</span>
+<span class="n">result</span> <span class="o">=</span> <span class="k">await</span> <span class="n">bus</span><span class="o">.</span><span class="n">dispatch</span><span class="p">(</span>
+    <span class="n">OpenAccountCommand</span><span class="p">(</span><span class="n">account_id</span><span class="o">=</span><span class="s2">&quot;acc-1&quot;</span><span class="p">,</span> <span class="n">owner_id</span><span class="o">=</span><span class="s2">&quot;user-1&quot;</span><span class="p">,</span> <span class="n">initial_balance</span><span class="o">=</span><span class="mf">100.0</span><span class="p">,</span> <span class="n">currency</span><span class="o">=</span><span class="s2">&quot;EUR&quot;</span><span class="p">)</span>
+<span class="p">)</span>
 <span class="n">result</span><span class="o">.</span><span class="n">is_ok</span>  <span class="c1"># True</span>
 
 <span class="c1"># DomainError → Result.failed</span>
@@ -1505,34 +1511,47 @@
 </code></pre></div>
 <h3 id="deferreddomaineventbus"><code>DeferredDomainEventBus</code></h3>
 <ul>
-<li>Concrete <code>DomainEventBus</code> implementation. <code>subscribe(event_type, handler)</code> registers a handler; <code>publish(events)</code> buffers events per-request (backed by a <code>ContextVar</code>, so concurrent requests don't cross-contaminate) instead of dispatching immediately; <code>dispatch()</code> delivers all buffered events to their subscribed handlers and clears the buffer; <code>discard()</code> clears the buffer without dispatching.</li>
-<li>Typically wrapped by <code>DomainEventPublishingRepository</code> (as the <code>event_bus</code> it publishes into) and paired with <code>DomainEventCoordinatorCommandBus</code> (or <code>CommandBusBuilder.with_domain_event_coordination</code>) so events only reach handlers once the whole command has committed.</li>
+<li>Concrete <code>DomainEventBus</code> implementation. <code>subscribe(event_type, handler)</code> registers a handler; <code>publish(events)</code> buffers events (keyed by <code>event.id</code>) in a <code>ContextVar</code> instead of dispatching immediately; <code>dispatch()</code> takes the buffered events, clears the buffer and delivers them to the handlers subscribed to each event's exact class; <code>discard()</code> clears the buffer without dispatching.</li>
+<li>The buffer lives in the current <code>contextvars</code> context. Each asyncio task runs in a copy of its parent's context, so concurrent dispatches (each in its own task) never share a buffer, and one instance can be built once and reused. Consequences:</li>
+<li>Events published from a child task (e.g. a <code>save</code> inside <code>asyncio.gather</code> or <code>create_task</code>) land in that task's copy and are never dispatched by the parent.</li>
+<li>Without a coordination step nothing calls <code>dispatch()</code>: handlers never run, and the events stay buffered in that context — a later dispatch in the same task delivers them.</li>
+<li>Events published while <code>dispatch()</code> runs (a domain event handler that saves an aggregate) are not delivered in that call; they stay buffered, and the next command in that context delivers them inside its own transaction (or discards them if it fails). See <a href="https://github.com/aseguragonzalez/python-seedwork/issues/139">python-seedwork#139</a>.</li>
+<li>A child task starts with a reference to its parent's buffer: leftover events in the parent context are delivered by every child task's <code>dispatch()</code> (e.g. twice under <code>asyncio.gather(bus.dispatch(), bus.dispatch())</code>). See <a href="https://github.com/aseguragonzalez/python-seedwork/issues/139">python-seedwork#139</a>.</li>
+<li>Typically wrapped by <code>DomainEventPublishingRepository</code> (as the <code>event_bus</code> it publishes into) and paired with <code>DomainEventCoordinatorCommandBus</code> (or <code>CommandBusBuilder.with_domain_event_coordination</code>) so events only reach handlers once the command has succeeded; with <code>with_transaction</code> declared before it, they run before the commit.</li>
 </ul>
 <h3 id="domaineventpublishingrepositorytid-taggregate"><code>DomainEventPublishingRepository[TId, TAggregate]</code></h3>
 <ul>
 <li>Decorator. Reads <code>aggregate.domain_events</code> and calls <code>event_bus.publish(aggregate.domain_events)</code> after every <code>save</code> (only when there are events to publish). <code>delete_by_id</code> and <code>find_by_id</code> delegate without side effects. Constructor: <code>(inner: Repository[TId, TAggregate], event_bus: DomainEventBusPublisher)</code> — both positional or keyword, but the keyword name is <code>event_bus</code>, not <code>publisher</code>.</li>
 </ul>
-<div class="highlight"><pre><span></span><code><span class="n">repo</span> <span class="o">=</span> <span class="n">DomainEventPublishingRepository</span><span class="p">(</span><span class="n">inner</span><span class="o">=</span><span class="n">BankAccountRepositoryImpl</span><span class="p">(),</span> <span class="n">event_bus</span><span class="o">=</span><span class="n">my_event_bus</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><span class="n">repo</span> <span class="o">=</span> <span class="n">DomainEventPublishingRepository</span><span class="p">(</span><span class="n">inner</span><span class="o">=</span><span class="n">SqlAlchemyBankAccountRepository</span><span class="p">(),</span> <span class="n">event_bus</span><span class="o">=</span><span class="n">event_bus</span><span class="p">)</span>
 
-<span class="n">account</span> <span class="o">=</span> <span class="n">BankAccount</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="n">BankAccountId</span><span class="p">(</span><span class="s2">&quot;acc-1&quot;</span><span class="p">),</span> <span class="n">Money</span><span class="p">(</span><span class="n">amount</span><span class="o">=</span><span class="mf">100.0</span><span class="p">,</span> <span class="n">currency</span><span class="o">=</span><span class="s2">&quot;EUR&quot;</span><span class="p">))</span>
+<span class="n">account</span> <span class="o">=</span> <span class="n">BankAccount</span><span class="o">.</span><span class="n">open</span><span class="p">(</span>
+    <span class="nb">id</span><span class="o">=</span><span class="n">BankAccountId</span><span class="p">(</span><span class="s2">&quot;acc-1&quot;</span><span class="p">),</span>
+    <span class="n">owner_id</span><span class="o">=</span><span class="n">UserId</span><span class="p">(</span><span class="s2">&quot;user-1&quot;</span><span class="p">),</span>
+    <span class="n">initial_balance</span><span class="o">=</span><span class="n">Money</span><span class="p">(</span><span class="n">amount</span><span class="o">=</span><span class="mf">100.0</span><span class="p">,</span> <span class="n">currency</span><span class="o">=</span><span class="s2">&quot;EUR&quot;</span><span class="p">),</span>
+<span class="p">)</span>
 <span class="k">await</span> <span class="n">repo</span><span class="o">.</span><span class="n">save</span><span class="p">(</span><span class="n">account</span><span class="p">)</span>
-<span class="c1"># inner_repo.save is called first, then event_bus.publish(account.domain_events)</span>
+<span class="c1"># inner.save is called first, then event_bus.publish(account.domain_events)</span>
 </code></pre></div>
+<ul>
+<li>It publishes whatever <code>domain_events</code> the saved instance carries. The inner repository must store the aggregate without them (load it through <code>reconstitute</code>); one that stores the instance as is — like <code>InMemoryRepository</code> — returns the old events on the next <code>find_by_id</code>, and the next <code>save</code> publishes them again.</li>
+</ul>
 <h3 id="commandbusbuilder"><code>CommandBusBuilder</code></h3>
 <ul>
 <li>Constructor: <code>(registry: RegistryCommandBus)</code> — the registry is the innermost bus in the stack, not created implicitly.</li>
 <li><code>.register(command_type, handler)</code> — wire handler on the underlying registry (last registration wins).</li>
 <li><code>.with_transaction(unit_of_work)</code> — add <code>TransactionalCommandBus</code>.</li>
 <li><code>.with_domain_event_coordination(event_bus)</code> — add <code>DomainEventCoordinatorCommandBus</code>.</li>
-<li><code>.use(middleware: Callable[[CommandBus], CommandBus])</code> — add custom middleware.</li>
+<li><code>.use(middleware: CommandBusMiddleware)</code> — add custom middleware; <code>CommandBusMiddleware</code> is <code>Callable[[CommandBus], CommandBus]</code> (exported from <code>seedwork.application</code>).</li>
 <li><code>.build() -&gt; CommandBus</code> — return assembled bus.</li>
-<li>Declaration order = stack order; first declared = outermost.</li>
+<li>Declaration order = stack order; first declared = outermost. Declare <code>with_transaction</code> before <code>with_domain_event_coordination</code>, so domain event handlers run inside the transaction.</li>
 </ul>
 <div class="highlight"><pre><span></span><code><span class="n">bus</span> <span class="o">=</span> <span class="p">(</span>
     <span class="n">CommandBusBuilder</span><span class="p">(</span><span class="n">RegistryCommandBus</span><span class="p">())</span>
     <span class="o">.</span><span class="n">register</span><span class="p">(</span><span class="n">OpenAccountCommand</span><span class="p">,</span> <span class="n">OpenAccountHandler</span><span class="p">(</span><span class="n">repo</span><span class="p">))</span>
     <span class="o">.</span><span class="n">register</span><span class="p">(</span><span class="n">DepositMoneyCommand</span><span class="p">,</span> <span class="n">DepositMoneyHandler</span><span class="p">(</span><span class="n">repo</span><span class="p">))</span>
-    <span class="o">.</span><span class="n">with_transaction</span><span class="p">(</span><span class="n">uow</span><span class="p">)</span>
+    <span class="o">.</span><span class="n">with_transaction</span><span class="p">(</span><span class="n">unit_of_work</span><span class="p">)</span>
+    <span class="o">.</span><span class="n">with_domain_event_coordination</span><span class="p">(</span><span class="n">event_bus</span><span class="p">)</span>
     <span class="o">.</span><span class="n">build</span><span class="p">()</span>
 <span class="p">)</span>
 
@@ -1542,7 +1561,7 @@
 <ul>
 <li>Constructor: <code>(registry: RegistryQueryBus)</code> — same rationale as <code>CommandBusBuilder</code>.</li>
 <li><code>.register(query_type, handler)</code> — wire handler.</li>
-<li><code>.use(middleware: Callable[[QueryBus], QueryBus])</code> — add custom middleware.</li>
+<li><code>.use(middleware: QueryBusMiddleware)</code> — add custom middleware; <code>QueryBusMiddleware</code> is <code>Callable[[QueryBus], QueryBus]</code>.</li>
 <li><code>.build() -&gt; QueryBus</code> — return assembled bus.</li>
 </ul>
 <div class="highlight"><pre><span></span><code><span class="n">bus</span> <span class="o">=</span> <span class="p">(</span>
@@ -1558,7 +1577,7 @@
 <ul>
 <li><code>IntegrationEventOutboxRecord</code> — frozen, keyword-only dataclass: <code>id</code>, <code>event: IntegrationEvent[Any]</code>, <code>status: OutboxStatus</code>, <code>attempts: int</code>, <code>created_at: datetime</code>, <code>last_error: str | None</code>, <code>published_at: datetime | None</code>.</li>
 <li><code>OutboxStatus</code> — <code>Literal["pending", "published", "failed"]</code>.</li>
-<li><code>IntegrationEventOutboxRepository</code> — Protocol: <code>save(event)</code>, <code>find_pending(limit=100) -&gt; Sequence[IntegrationEventOutboxRecord]</code>, <code>mark_as_published(id)</code>, <code>mark_as_failed(id, error)</code>. Implement against your persistence layer; write it in the same transaction as the aggregate save.</li>
+<li><code>IntegrationEventOutboxRepository</code> — Protocol: <code>save(event)</code>, <code>find_pending(limit=100) -&gt; Sequence[IntegrationEventOutboxRecord]</code>, <code>mark_as_published(id)</code>, <code>mark_as_failed(id, error)</code>. Implement against your persistence layer; <code>save</code> writes through the unit of work's session, so the record commits or rolls back with the aggregate. The publisher only calls <code>save</code>; atomicity is the repository's.</li>
 <li><code>OutboxIntegrationEventPublisher</code> — <code>IntegrationEventPublisher</code> implementation that writes to an <code>IntegrationEventOutboxRepository</code> instead of publishing directly — pair it with a separate relay/worker that reads <code>find_pending</code>, delivers, then calls <code>mark_as_published</code>/<code>mark_as_failed</code>.</li>
 <li><code>TaskOutboxRecord</code> / <code>TaskOutboxStatus</code> (<code>Literal["pending", "delivered", "failed"]</code>) / <code>TaskOutboxRepository</code> / <code>OutboxTaskScheduler</code> — the same pattern for <code>BackgroundTask</code> scheduling instead of integration events.</li>
 </ul>
@@ -1570,7 +1589,7 @@
 <p>Exported from <code>seedwork.testing</code>, not the top-level <code>seedwork</code> package. For use in consumer tests only — never import it from production code. Every in-memory implementation has a matching <code>*Spy</code> structural <code>Protocol</code> documenting the shape consumers can assert against: an <code>all</code>/<code>published</code>/<code>scheduled</code> collection plus a <code>reset()</code> method. <code>RepositorySpy</code>, <code>IntegrationEventPublisherSpy</code>, and <code>TaskSchedulerSpy</code> are <code>@runtime_checkable</code>; <code>IntegrationEventOutboxRepositorySpy</code> and <code>TaskOutboxRepositorySpy</code> are plain <code>Protocol</code>s (no <code>isinstance()</code> checks against them).</p>
 <h3 id="inmemoryrepositorytid-taggregate-repositoryspy"><code>InMemoryRepository[TId, TAggregate]</code> / <code>RepositorySpy</code></h3>
 <ul>
-<li>Generic in-memory <code>Repository</code> implementation backed by a plain <code>dict</code>. Intended for use in tests and as a starting point for proof-of-concept implementations.</li>
+<li>Generic in-memory <code>Repository</code> implementation backed by a plain <code>dict</code>. Intended for handler unit tests. It stores the aggregate as saved, <code>domain_events</code> included, so behind <code>DomainEventPublishingRepository</code> the next command re-publishes them; a composition root needs a repository that stores state only (see <code>examples/bank_account/infrastructure/in_memory_bank_account_repository.py</code>).</li>
 <li>Satisfies the <code>Repository[TId, TAggregate]</code> Protocol structurally — no inheritance declaration needed.</li>
 <li>All three <code>Repository</code> methods (<code>find_by_id</code>, <code>save</code>, <code>delete_by_id</code>) are <code>async</code> and match the contract exactly. Adds <code>all</code> (a <code>Sequence[TAggregate]</code> snapshot of the store) and <code>reset()</code>.</li>
 </ul>
