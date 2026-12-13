@@ -1,0 +1,16 @@
+{
+  "name": "python-seedwork",
+  "owner": {
+    "name": "aseguragonzalez"
+  },
+  "metadata": {
+    "description": "Claude Code plugins for projects built on python-seedwork"
+  },
+  "plugins": [
+    {
+      "name": "python-seedwork",
+      "source": "./claude-plugin",
+      "description": "Points Claude to the python-seedwork guides and example shipped in the installed package when it adds commands, queries, events, tasks or repositories"
+    }
+  ]
+}
