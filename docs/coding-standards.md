@@ -24,7 +24,7 @@
 | Frozen dataclass for immutability (VOs, Commands, Queries, Aggregates, Entities, ...) | `@dataclass` without `frozen=True` |
 | `validate()` (domain) / `__post_init__` (commands, queries) for validation | Dedicated validator classes or external validation layers |
 | `T_co` / `T_contra` variance suffixes | Plain `T` for covariant/contravariant TypeVars |
-| Publish integration events from the `DomainEventHandler` that reacts to the changed aggregate | Publish integration events from the aggregate |
+| Publish integration events from a `DomainEventHandler` | Publish integration events from the command handler or the aggregate |
 
 ---
 
@@ -227,6 +227,7 @@ AccountOpened.create(
 - Call the constructor directly from the aggregate — always go through `create()`.
 - Add `type` or `version` fields — domain events are internal to the bounded context.
 - Create domain events outside the aggregate — handlers and repositories must never instantiate events directly.
+- Invent a domain event to trigger a task or an integration event. A domain event exists only because an aggregate changed.
 - Use domain events to communicate to other services — use Integration Events for that.
 
 > **Deletion note.** Deletion is not automatically a domain event. Use `delete_by_id` for technical removal with no business significance. If deletion is a meaningful domain occurrence (e.g. closing an account), model it as an aggregate behaviour (`account.close()`) that records the event — the handler then calls `save()` or `delete_by_id()` as appropriate. Never use `delete_by_id` when a domain event must be raised.
@@ -528,7 +529,7 @@ class AccountOpenedIntegrationEventHandler(IntegrationEventHandler[AccountOpened
 
 #### Don't
 
-- Publish from the aggregate or a repository. Publish from the command handler only when the command changes no aggregate (see "Who publishes and schedules" below).
+- Publish from the command handler, the aggregate or a repository. An integration event is the translation of a real domain event; only a `DomainEventHandler` publishes it (see "Who publishes and schedules" below).
 - Omit `correlation_id`.
 - Mutate an existing integration event schema — introduce a new version instead.
 
@@ -578,17 +579,18 @@ class SendWelcomeEmailTaskHandler(TaskHandler[SendWelcomeEmailTask]):
 
 - Named imperative + `Task` (an instruction, not a fact). `TYPE` is the routing discriminator, namespaced by the bounded context: `<context>.<imperative-kebab-case>` (`bank-account.send-welcome-email`).
 - `correlation_id` from execution context — not from the domain event.
-- `causation_id` = `event.id` (the domain event that triggered this).
+- `causation_id` = `event.id` when a domain event handler schedules it; `None` when the command handler does.
 
 #### Do
 
 - Design handlers **idempotent** — the task runner may deliver more than once.
-- Schedule with `await task_scheduler.schedule(task)` from the `DomainEventHandler` that reacts to the changed aggregate (see "Who publishes and schedules" below).
+- Schedule with `await task_scheduler.schedule(task)` from whoever needs the task: the command handler when it is part of the use case, a `DomainEventHandler` when it reacts to a domain fact (see "Who publishes and schedules" below).
 - Put every side effect outside the database (email, webhook, external API) in a task, so it happens only after commit.
 
 #### Don't
 
-- Schedule tasks from the aggregate or a repository, or from the command handler when the command changes an aggregate.
+- Schedule tasks from the aggregate or a repository.
+- Raise a domain event only to get a task scheduled — schedule it directly instead.
 - Omit `correlation_id`.
 - Use background tasks to communicate with other services — use integration events for that.
 
@@ -655,10 +657,11 @@ class AccountOpenedDomainEventHandler(DomainEventHandler[AccountOpened]):
 
 #### Who publishes and schedules
 
-Integration events and background tasks are always written to the outbox inside the command's transaction. Nothing is promoted automatically: a domain event leaves the module (bounded context) only when a handler translates it into an integration event.
+Integration events and background tasks are always written to the outbox inside the command's transaction.
 
-- When the command changes an aggregate, the domain event handler that reacts to that aggregate's domain event publishes the integration event or schedules the task.
-- When the command changes no aggregate (a stateless request such as sending a password reset email, an erasure that deletes the aggregate, a fan-out that splits work into tasks), the command handler publishes or schedules directly.
+- **Integration events** are the translation of a real domain event. Only a domain event handler publishes them; nothing is promoted automatically. A command handler never publishes one: if it seems to need one, either the fact is a business fact and the aggregate must model it (so it raises the domain event), or it is not, and nothing is sent.
+- **Background tasks** are a technical mechanism, not a business fact. Whoever needs one schedules it directly: the command handler when the task is part of the use case (send a password reset email, refresh a counter, fan a purge out into per-item tasks), a domain event handler when it reacts to a domain fact (send the welcome email after `AccountOpened`).
+- Never invent a domain event to trigger a task or an integration event.
 - Side effects outside the database always go through a background task, so they happen only after commit.
 
 #### Other aggregates
@@ -670,6 +673,7 @@ Integration events and background tasks are always written to the outbox inside 
 #### Don't
 
 - Change an aggregate of another module — publish an integration event instead.
+- Publish an integration event from the command handler.
 - Publish or schedule from the aggregate or a repository.
 - Read `correlation_id` from the domain event — it does not carry it.
 

@@ -1,6 +1,6 @@
 {
   "name": "python-seedwork",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Points Claude to the python-seedwork guides and example shipped in the installed package when it adds commands, queries, events, tasks or repositories",
   "author": {
     "name": "aseguragonzalez"

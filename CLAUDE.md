@@ -94,10 +94,13 @@ repo squash-merges) to decide whether — and what kind of — a release ships. 
 type wrong is not cosmetic: it either ships a spurious release or silently swallows one
 that should have shipped.
 
-- The type **must match the layer actually changed**: `docs:` for changes limited to
-  `docs/` or `CLAUDE.md`, `ci:` for pipeline-only changes, `chore:`/`build:` for tooling
-  (`Makefile`, `.claude/`, dependency bumps), `fix:`/`feat:` only when `src/seedwork/`
-  behaviour changes.
+- The type **must match what reaches PyPI**: `fix:`/`feat:` when `src/seedwork/` behaviour
+  changes, and `fix:` for changes to the shipped docs (the guides listed in `pyproject.toml`'s
+  wheel `force-include` and `docs/examples/bank_account/`, in the wheel since 1.1.3) so they
+  get released; `docs:` for `README.md`, `CLAUDE.md`, `docs/index.md` and other unshipped
+  docs, `ci:` for pipeline-only
+  changes, `chore:`/`build:` for tooling (`Makefile`, `.claude/`, `claude-plugin/`,
+  dependency bumps).
 - Use a prefix from `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `chore`, `perf`,
   `ci`, `build`, `revert` — enforced by `.github/workflows/pr-title-lint.yml` and, for
   individual commits, `.pre-commit-config.yaml`'s `conventional-pre-commit` hook.
