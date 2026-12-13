@@ -35,6 +35,18 @@ Issues = "https://github.com/aseguragonzalez/python-seedwork/issues"
 [tool.hatch.build.targets.wheel]
 packages = ["src/seedwork"]
 
+# Guides and the example ship inside the package so consumers (and their AI sessions) read
+# the docs of the installed version at `Path(seedwork.__file__).parent / "docs"`. Listed
+# explicitly to keep mkdocs assets (docs/index.md, docs/javascripts/) out.
+[tool.hatch.build.targets.wheel.force-include]
+"docs/README.md" = "seedwork/docs/README.md"
+"docs/getting-started.md" = "seedwork/docs/getting-started.md"
+"docs/component-reference.md" = "seedwork/docs/component-reference.md"
+"docs/coding-standards.md" = "seedwork/docs/coding-standards.md"
+"docs/best-practices.md" = "seedwork/docs/best-practices.md"
+"docs/architecture.md" = "seedwork/docs/architecture.md"
+"docs/examples/bank_account" = "seedwork/docs/examples/bank_account"
+
 
 [tool.semantic_release]
 version_toml = ["pyproject.toml:project.version"]
