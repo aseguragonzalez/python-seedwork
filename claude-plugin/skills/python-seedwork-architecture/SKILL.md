@@ -39,7 +39,7 @@ Paths below are relative to `docs/`; `example/` means `examples/bank_account/`.
 | New query | `example/application/get_balance/`, `example/tests/test_get_balance_handler.py` | coding-standards "Query and handler"; best-practices 3.2 |
 | New aggregate, entity or value object | `example/domain/bank_account.py`, `money.py`, `bank_account_id.py`, `errors/` | best-practices 2.1-2.3; coding-standards "Domain layer" |
 | New domain event and its handler | `example/domain/events/`, `example/application/account_opened_domain_event_handler.py` | best-practices 2.4, 4.1, 4.4; coding-standards "Domain Events", "DomainEventHandler" |
-| Integration event | `example/application/account_opened_integration_event.py`, `request_context.py` | best-practices 4.2; coding-standards "Integration Events"; architecture 4 |
+| Integration event | `example/application/account_opened_integration_event.py`, `example/application/request_context.py` | best-practices 4.2; coding-standards "Integration Events"; architecture 4 |
 | Background task | `example/application/send_welcome_email/`, `example/tests/test_send_welcome_email_task_handler.py` | best-practices 4.3; coding-standards "Background Tasks"; architecture 2.7 |
 | Outbox (publisher, worker) | none; the example uses in-memory doubles | component-reference "Outbox family"; architecture 2.5, 2.7, 3.1, 3.3 |
 | Repository or unit of work | `example/domain/bank_account_repository.py`, `example/infrastructure/` | component-reference "UnitOfWork", "TransactionalCommandBus", "DomainEventPublishingRepository"; coding-standards "Full wiring example" |
@@ -54,7 +54,11 @@ Wiring a command bus with `CommandBusBuilder`: the first declared step is the ou
 the outbox writes they make, run inside the transaction, before the commit.
 
 Adding a domain event handler: subscribe it on the `DeferredDomainEventBus` in the composition root, the same instance
-the `DomainEventPublishingRepository` publishes into and the coordination step dispatches.
+the `DomainEventPublishingRepository` publishes into and the coordination step dispatches. Domain event handlers are
+the only place that publishes integration events and schedules background tasks; command handlers never do.
+
+Correlation ID: the entry point (HTTP handler, subscriber, worker, cron) sets the `correlation_id` `ContextVar` once
+per operation, from the incoming ID or a new one; integration events and tasks read it with `get()` and no fallback.
 
 ## Gotchas
 
@@ -67,13 +71,15 @@ the `DomainEventPublishingRepository` publishes into and the coordination step d
   `ContextVar`, not an attribute, or concurrent commands share it. `__aexit__` must not suppress the exception, or
   `dispatch()` returns `None` instead of the failed `Result`.
 - The event buffer is per `contextvars` context: events published from a child task (`asyncio.gather`,
-  `create_task`) never reach the parent's buffer, and events raised while handlers run (a domain event handler that
-  saves an aggregate) are not dispatched in the same command.
-- Entities, aggregates and value objects validate in `validate()`, which the base `__post_init__` calls; overriding
-  `__post_init__` skips it and the null-`id` guard. `Command` and `Query` have no hook: they check input in
+  `create_task`) never reach the parent's buffer. Events raised while handlers run (a domain event handler that saves
+  an aggregate) are not dispatched in the same command: they stay buffered, and the next command in that task delivers
+  them inside its own transaction, or discards them if it fails (issue #139 tracks dispatching them in rounds).
+- Entities, aggregates and value objects validate in `validate()`, which the base `__post_init__` calls; an override
+  of `__post_init__` that doesn't call `super().__post_init__()` skips it and the null-`id` guard. `Command` and `Query` have no hook: they check input in
   `__post_init__` and raise `ValidationErrors`.
-- Only a `DomainError` raised inside the handler becomes `Result.failed`. Anything raised while building the command
-  or query happens before the bus and reaches the entry point. The query bus maps nothing. An unregistered command or
+- Only a `DomainError` raised inside the command handler becomes `Result.failed`. One raised by a domain event handler
+  during coordination propagates as an exception after the rollback. Anything raised while building the command or
+  query happens before the bus and reaches the entry point. The query bus maps nothing. An unregistered command or
   query raises `KeyError`.
 - The domain event bus routes by the event's exact class: a handler subscribed to a base class doesn't receive
   subclasses.
