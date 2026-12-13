@@ -56,10 +56,11 @@ the outbox writes they make, run inside the transaction, before the commit.
 Adding a domain event handler: subscribe it on the `DeferredDomainEventBus` in the composition root, the same instance
 the `DomainEventPublishingRepository` publishes into and the coordination step dispatches.
 
-What leaves the module: integration events and tasks are written to the outbox inside the command's transaction, and
-a domain event leaves only when a handler translates it. When the command changes an aggregate, the domain event
-handler reacting to that aggregate's event publishes or schedules; when it changes none (stateless request, erasure,
-fan-out into tasks), the command handler does it directly. Side effects outside the database always go through a task.
+What leaves the module: integration events and tasks are written to the outbox inside the command's transaction. An
+integration event translates a real domain event and only a domain event handler publishes it; a command handler
+never does. A task is scheduled by whoever needs it: the command handler when it is part of the use case, a domain
+event handler when it reacts to a domain fact. Never invent a domain event to trigger either. Side effects outside the
+database always go through a task.
 A domain event handler may change another aggregate of the same module in the same transaction; another module is
 reached only through an integration event (coding-standards "DomainEventHandler").
 

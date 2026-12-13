@@ -99,6 +99,7 @@ class MoneyDeposited(BaseDomainEvent[MoneyDepositedPayload]):
 - `IntegrationEvent[TPayload]` — Protocol mirroring the same structural shape, for adapters that don't want to inherit `BaseIntegrationEvent`.
 - `IntegrationEventPublisher` — Protocol. `publish(self, events: Sequence[IntegrationEvent[Any]]) -> None` (async).
 - `IntegrationEventHandler[TIntegrationEvent]` — Protocol. `handle(self, event: TIntegrationEvent) -> None` (async).
+- Published only from a domain event handler, as the translation of a real domain event; a command handler never publishes one.
 - Use integration events to notify other bounded contexts; keep them versioned (`version`) and traceable (`correlation_id`/`causation_id`) since, unlike domain events, they cross process/service boundaries.
 
 ### `BackgroundTask` family
@@ -107,7 +108,7 @@ class MoneyDeposited(BaseDomainEvent[MoneyDepositedPayload]):
 - `BaseBackgroundTask[TPayload]` — frozen, keyword-only dataclass implementation of the same shape. `type`, `payload`, `correlation_id` are required; `id` defaults to a UUID; `causation_id`/`metadata` default to `None`.
 - `TaskScheduler` — Protocol. `schedule(self, task: BackgroundTask[Any]) -> None` (async).
 - `TaskHandler[TTask]` — Protocol. `handle(self, task: TTask) -> None` (async).
-- Use for side effects outside the database (e.g. sending an email), scheduled through a `TaskScheduler` inside the command's transaction rather than performed inline, so they happen only after commit. Scheduled by the domain event handler that reacts to the changed aggregate, or by the command handler when the command changes no aggregate.
+- Use for side effects outside the database (e.g. sending an email), scheduled through a `TaskScheduler` inside the command's transaction rather than performed inline, so they happen only after commit. Scheduled by whoever needs it: the command handler when the task is part of the use case, or a domain event handler when it reacts to a domain fact.
 
 ### `ValidationErrorDetail` / `ValidationErrors`
 

@@ -294,14 +294,16 @@ Two outbound ports at the application layer manage **eventual side effects**:
 
 #### Do
 
-- Write integration events and tasks to the outbox inside the command's transaction. Nothing is promoted automatically: a domain event leaves the module only when a handler translates it.
-- When the command changes an aggregate, the domain event handler that reacts to that aggregate's domain event publishes the integration event or schedules the task.
-- When the command changes no aggregate (a stateless request such as sending a password reset email, an erasure that deletes the aggregate, a fan-out that splits work into tasks), the command handler publishes or schedules directly.
+- Write integration events and tasks to the outbox inside the command's transaction.
+- Publish an integration event only from a domain event handler, as the translation of a real domain event. Nothing is promoted automatically.
+- Schedule a task from whoever needs it: the command handler when the task is part of the use case (send a password reset email, refresh a counter, fan a purge out into per-item tasks), or a domain event handler when it reacts to a domain fact.
 - Route every side effect outside the database through a background task, so it happens only after commit.
-- Never call either port from the domain layer.
 
 #### Don't
 
+- Publish an integration event from a command handler. If it seems necessary, either the aggregate must model the fact (and raise the domain event) or nothing must be sent.
+- Invent a domain event to trigger a task or an integration event.
+- Call either port from the domain layer.
 - Assume synchronous delivery.
 - Publish directly to a broker from a handler — always go through the port.
 
@@ -470,7 +472,7 @@ An integration event is a **public notification that something relevant happened
 
 #### Do
 
-- Publish integration events from the domain event handler that reacts to the changed aggregate, or from the command handler when the command changes no aggregate (see 3.4).
+- Publish integration events from a domain event handler, translating a real domain event (see 3.4).
 - Version integration events from day one. Even `v1` is a version.
 - Include the `correlation_id` of the execution context (set at the entry point) and the triggering domain event's `id` as `causation_id`.
 
@@ -496,6 +498,7 @@ A background task is **deferred work within the same service**.
 #### Key points
 
 - Scheduled via `TaskScheduler`. Like `IntegrationEventPublisher`, it writes to the outbox inside the transaction.
+- A technical mechanism, not a business fact: scheduled directly by whoever needs it — the command handler as part of the use case, or a domain event handler reacting to a domain fact.
 - Use for: long-running operations, retryable work, resource-intensive processing, or anything that should not block the command response.
 - The key distinction from integration events: a background task stays within the service and is processed by a `TaskHandler` in the same codebase. No external consumer.
 - Handlers must be idempotent — the worker may deliver the task more than once.
@@ -515,19 +518,21 @@ A background task is **deferred work within the same service**.
 ### 4.4 Decision Guide
 
 ```text
-Did something meaningful happen in the domain?
-└── YES → Emit a Domain Event
+Did an aggregate change in a way the business cares about?
+└── YES → The aggregate records a Domain Event
     │
     ├── Does another bounded context need to know?
-    │   └── YES → Also publish an Integration Event
-    │              (from the DomainEventHandler)
+    │   └── YES → Publish an Integration Event
+    │              (from a DomainEventHandler — never from the command handler)
     │
-    └── Does work need to happen asynchronously within this service?
-        └── YES → Schedule a Background Task
-                   (from the DomainEventHandler)
+    └── Does follow-up work need to happen asynchronously, reacting to that fact?
+        └── YES → Schedule a Background Task (from a DomainEventHandler)
 
-No aggregate changed (stateless request, erasure, fan-out)?
-└── The command handler publishes or schedules directly (see 3.4)
+Is asynchronous or external work part of the use case itself
+(send a password reset email, refresh a counter, fan a purge out into tasks)?
+└── YES → The command handler schedules a Background Task directly
+
+Never invent a domain event to get a task scheduled or an integration event published.
 ```
 
 #### Concrete examples
