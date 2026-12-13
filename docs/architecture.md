@@ -423,7 +423,7 @@ A single user action can trigger a chain of commands, domain events, integration
 Two fields make the chain reconstructable:
 
 - **`correlation_id`** — the ID of the originating operation (typically the first HTTP request or incoming integration event). Constant throughout the entire chain. Answers: *what user action caused this?*
-- **`causation_id`** — the `id` of the direct parent: the domain event, incoming integration event or task that caused this one. Changes at each step. Answers: *what immediately triggered this?*
+- **`causation_id`** — the parent event's `id`, when there is one: the domain event, incoming integration event or task that caused this one; `None` for a task the command handler schedules as part of the use case. Changes at each step. Answers: *what immediately triggered this?*
 
 Only `IntegrationEvent` and `BackgroundTask` carry these fields. Commands have no `id` and domain events stay in-process, so neither carries tracing fields: the correlation ID lives in the execution context (a `ContextVar`) for the duration of the operation.
 
