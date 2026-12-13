@@ -12,12 +12,13 @@ This package provides DDD and Hexagonal Architecture building blocks for Python 
 
 ## Complete working example
 
-A full, self-contained example that exercises all building blocks lives in the test suite:
+A complete, tested bounded context:
 
-- **[examples/bank_account/](examples/bank_account/)** — Domain (aggregate root, value objects, domain events, repository interface, errors). Use it as a reference when building a new bounded context.
+- **[examples/bank_account/](examples/bank_account/)** — domain (aggregate root, value object, domain events, repository port, one module per error), application (one folder per use case with its command or query and handler, a domain event handler that publishes an integration event and schedules a background task), infrastructure (in-memory repository and unit of work), the composition root and tests. Use it as a reference when building a new bounded context.
 
 ## Quick links
 
 - [Domain layer](component-reference.md#domain-layer) — Entity, AggregateRoot, ValueObject, DomainEvent, Repository, UnitOfWork, Errors.
-- [Application layer](component-reference.md#application-layer) — Commands, Queries, Result, Domain Events.
-- [Infrastructure layer](component-reference.md#infrastructure-layer) — Bus implementations, decorators, builders.
+- [Application layer](component-reference.md#application-layer) — Commands, Queries, Result, Domain Events, Integration Events, Background Tasks, Validation.
+- [Infrastructure layer](component-reference.md#infrastructure-layer) — Bus implementations, decorators, builders, outbox.
+- [Testing layer](component-reference.md#testing-layer) — In-memory doubles from `seedwork.testing`.

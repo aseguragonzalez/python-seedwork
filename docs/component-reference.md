@@ -1,6 +1,6 @@
 # Component Reference
 
-All components are exported from the package root (`seedwork`), except the testing layer, which is exported from `seedwork.testing` and is for use in consumer tests only — never import it from production code.
+All components are exported from the package root (`seedwork`) and from their layer package (`seedwork.domain`, `seedwork.application`, `seedwork.infrastructure`), except the testing layer, which is exported from `seedwork.testing` only and is for tests — never import it from production code.
 
 ---
 
@@ -22,13 +22,14 @@ All components are exported from the package root (`seedwork`), except the testi
 ### `ValueObject`
 
 - **Role:** Immutable domain concept defined entirely by its attributes. Subclass as `@dataclass(frozen=True, kw_only=True)`. Equality and hashing are structural — delegated to the dataclass.
-- **Usage:** Declare fields directly on the subclass. Override `validate() -> None` for invariant checks — `ValueObject.__post_init__` calls it automatically, and the default implementation is a no-op, so overriding is optional (unlike `Entity`, which makes it abstract). Raise a `DomainError` subclass on invalid input (co-located in the same file). All fields are keyword-only.
+- **Usage:** Declare fields directly on the subclass. Override `validate() -> None` for invariant checks — `ValueObject.__post_init__` calls it automatically, and the default implementation is a no-op, so overriding is optional (unlike `Entity`, which makes it abstract). Raise a `DomainError` subclass on invalid input (one module per error, e.g. `domain/errors/negative_amount_error.py`). All fields are keyword-only.
 
 ### `DomainEvent` / `BaseDomainEvent[TPayload]`
 
 - `DomainEvent` — Protocol defining the structural interface for domain events: `id: str`, `occurred_at: datetime` and `aggregate_id: str`.
 - `BaseDomainEvent[TPayload]` — frozen, keyword-only dataclass. Declares `payload: TPayload` and `aggregate_id: str` (both **required**, no defaults), then `id: str` (defaults to a UUID) and `occurred_at: datetime` (defaults to UTC now).
 - **Pattern:** define a frozen payload dataclass, then a frozen event extending `BaseDomainEvent[Payload]` with a `create()` classmethod that takes plain data and builds the payload internally. Name events in past tense. Keep payload fields primitive (serializable).
+- Handlers are looked up by the event's exact class (`type(event)`): a handler subscribed to a base class does not receive its subclasses.
 
 ```python
 @dataclass(frozen=True, kw_only=True)
@@ -54,6 +55,8 @@ class MoneyDeposited(BaseDomainEvent[MoneyDepositedPayload]):
 ### `UnitOfWork`
 
 - **Protocol** (structural — no inheritance required). Implementations must provide `__aenter__(self) -> Self` and `__aexit__(self, exc_type, exc_val, exc_tb) -> None`. `__aexit__` should commit when `exc_type is None` and roll back otherwise — `TransactionalCommandBus` relies on this contract. If the commit itself fails, the exception propagates to the caller.
+- `__aexit__` must not suppress the exception (return `None`/`False`): `TransactionalCommandBus` rolls back a failed `Result` by raising inside the block, so a suppressing `__aexit__` makes `dispatch()` return `None`.
+- `TransactionalCommandBus` enters the same instance on every dispatch, so it must keep its session (connection, transaction, staged writes) per execution context — e.g. in a `ContextVar` — not in an instance attribute; otherwise concurrent commands share one transaction. See `examples/bank_account/infrastructure/in_memory_unit_of_work.py`.
 
 ### `DomainError`
 
@@ -72,13 +75,13 @@ class MoneyDeposited(BaseDomainEvent[MoneyDepositedPayload]):
 
 ### `Command` / `CommandBus` / `CommandHandler[TCommand]`
 
-- `Command` — frozen dataclass base. Subclass as `@dataclass(frozen=True, kw_only=True)` and declare fields directly.
+- `Command` — frozen dataclass base with no fields and no validation hook. Subclass as `@dataclass(frozen=True, kw_only=True)` and declare fields directly; check input shape in `__post_init__` and raise `ValidationErrors`.
 - `CommandHandler[TCommand]` — Protocol. `handle(self, command: TCommand) -> None` (async). The method must be named `handle` — buses call it structurally, so a differently named method fails silently at dispatch time rather than at class definition.
 - `CommandBus` — Protocol. `dispatch(self, command: Command) -> Result` (async).
 
 ### `Query[TResult]` / `QueryBus` / `QueryHandler[TQuery, TResult]`
 
-- `Query[TResult]` — generic frozen dataclass base. Subclass as `@dataclass(frozen=True, kw_only=True)` and declare the result type as a type parameter: `class MyQuery(Query[MyResponse])`.
+- `Query[TResult]` — generic frozen dataclass base. Subclass as `@dataclass(frozen=True, kw_only=True)` and declare the result type as a type parameter: `class MyQuery(Query[MyResponse])`. Validate input in `__post_init__`: the query bus converts no exception into a result.
 - `QueryHandler[TQuery, TResult]` — Protocol. `handle(self, query: TQuery) -> TResult | None` (async). Return `None` to signal absence.
 - `QueryBus` — Protocol. `ask(self, query: Query[TResult]) -> TResult | None` (async). The return type is inferred from the query's type parameter — no `Any`, no cast at the call site.
 
@@ -104,12 +107,12 @@ class MoneyDeposited(BaseDomainEvent[MoneyDepositedPayload]):
 - `BaseBackgroundTask[TPayload]` — frozen, keyword-only dataclass implementation of the same shape. `type`, `payload`, `correlation_id` are required; `id` defaults to a UUID; `causation_id`/`metadata` default to `None`.
 - `TaskScheduler` — Protocol. `schedule(self, task: BackgroundTask[Any]) -> None` (async).
 - `TaskHandler[TTask]` — Protocol. `handle(self, task: TTask) -> None` (async).
-- Use for fire-and-forget side effects (e.g. sending an email) triggered from a domain event handler, dispatched through a `TaskScheduler` rather than performed inline.
+- Use for side effects outside the database (e.g. sending an email), scheduled through a `TaskScheduler` inside the command's transaction rather than performed inline, so they happen only after commit. Scheduled by the domain event handler that reacts to the changed aggregate, or by the command handler when the command changes no aggregate.
 
 ### `ValidationErrorDetail` / `ValidationErrors`
 
 - `ValidationErrorDetail` — frozen, keyword-only dataclass: `code: str`, `message: str`.
-- `ValidationErrors` — `Exception` subclass. Constructor `(errors: list[ValidationErrorDetail])`. Exposes `self.errors`. Use for input-shape validation at the application boundary (e.g. a command's fields), distinct from `DomainError`, which represents a broken domain invariant.
+- `ValidationErrors` — `Exception` subclass. Constructor `(errors: list[ValidationErrorDetail])`. Exposes `self.errors`. Use for input-shape validation at the application boundary (e.g. a command's fields), distinct from `DomainError`, which represents a broken domain invariant. It is raised while the entry point builds the command or query, before the bus, so the entry point handles it; no bus converts it into a `Result`. For the same reason a `DomainError` raised in a command's `__post_init__` reaches the entry point as an exception, not as `Result.failed`.
 
 ---
 
@@ -120,12 +123,15 @@ class MoneyDeposited(BaseDomainEvent[MoneyDepositedPayload]):
 - Routes commands to handlers via in-process registry keyed by command class.
 - `register(command_type, handler)`, `dispatch(command) -> Result`.
 - Catches `DomainError` and converts to `Result.failed`. All other exceptions propagate.
+- Raises `KeyError` when no handler is registered for the command type. Routing is by exact class.
 
 ```python
 bus = RegistryCommandBus()
 bus.register(OpenAccountCommand, OpenAccountHandler(repo))
 
-result = await bus.dispatch(OpenAccountCommand(account_id="acc-1", initial_balance=100.0))
+result = await bus.dispatch(
+    OpenAccountCommand(account_id="acc-1", owner_id="user-1", initial_balance=100.0, currency="EUR")
+)
 result.is_ok  # True
 
 # DomainError → Result.failed
@@ -170,20 +176,31 @@ bus = DomainEventCoordinatorCommandBus(inner=registry_bus, event_bus=deferred_bu
 
 ### `DeferredDomainEventBus`
 
-- Concrete `DomainEventBus` implementation. `subscribe(event_type, handler)` registers a handler; `publish(events)` buffers events per-request (backed by a `ContextVar`, so concurrent requests don't cross-contaminate) instead of dispatching immediately; `dispatch()` delivers all buffered events to their subscribed handlers and clears the buffer; `discard()` clears the buffer without dispatching.
-- Typically wrapped by `DomainEventPublishingRepository` (as the `event_bus` it publishes into) and paired with `DomainEventCoordinatorCommandBus` (or `CommandBusBuilder.with_domain_event_coordination`) so events only reach handlers once the whole command has committed.
+- Concrete `DomainEventBus` implementation. `subscribe(event_type, handler)` registers a handler; `publish(events)` buffers events (keyed by `event.id`) in a `ContextVar` instead of dispatching immediately; `dispatch()` takes the buffered events, clears the buffer and delivers them to the handlers subscribed to each event's exact class; `discard()` clears the buffer without dispatching.
+- The buffer lives in the current `contextvars` context. Each asyncio task runs in a copy of its parent's context, so concurrent dispatches (each in its own task) never share a buffer, and one instance can be built once and reused. Consequences:
+  - Events published from a child task (e.g. a `save` inside `asyncio.gather` or `create_task`) land in that task's copy and are never dispatched by the parent.
+  - Without a coordination step nothing calls `dispatch()`: handlers never run, and the events stay buffered in that context — a later dispatch in the same task delivers them.
+  - Events published while `dispatch()` runs (a domain event handler that saves an aggregate) are not delivered in that call; they stay buffered, and the next command in that context delivers them inside its own transaction (or discards them if it fails). See [python-seedwork#139](https://github.com/aseguragonzalez/python-seedwork/issues/139).
+  - A child task starts with a reference to its parent's buffer: leftover events in the parent context are delivered by every child task's `dispatch()` (e.g. twice under `asyncio.gather(bus.dispatch(), bus.dispatch())`). See [python-seedwork#139](https://github.com/aseguragonzalez/python-seedwork/issues/139).
+- Typically wrapped by `DomainEventPublishingRepository` (as the `event_bus` it publishes into) and paired with `DomainEventCoordinatorCommandBus` (or `CommandBusBuilder.with_domain_event_coordination`) so events only reach handlers once the command has succeeded; with `with_transaction` declared before it, they run before the commit.
 
 ### `DomainEventPublishingRepository[TId, TAggregate]`
 
 - Decorator. Reads `aggregate.domain_events` and calls `event_bus.publish(aggregate.domain_events)` after every `save` (only when there are events to publish). `delete_by_id` and `find_by_id` delegate without side effects. Constructor: `(inner: Repository[TId, TAggregate], event_bus: DomainEventBusPublisher)` — both positional or keyword, but the keyword name is `event_bus`, not `publisher`.
 
 ```python
-repo = DomainEventPublishingRepository(inner=BankAccountRepositoryImpl(), event_bus=my_event_bus)
+repo = DomainEventPublishingRepository(inner=SqlAlchemyBankAccountRepository(), event_bus=event_bus)
 
-account = BankAccount.open(BankAccountId("acc-1"), Money(amount=100.0, currency="EUR"))
+account = BankAccount.open(
+    id=BankAccountId("acc-1"),
+    owner_id=UserId("user-1"),
+    initial_balance=Money(amount=100.0, currency="EUR"),
+)
 await repo.save(account)
-# inner_repo.save is called first, then event_bus.publish(account.domain_events)
+# inner.save is called first, then event_bus.publish(account.domain_events)
 ```
+
+- It publishes whatever `domain_events` the saved instance carries. The inner repository must store the aggregate without them (load it through `reconstitute`); one that stores the instance as is — like `InMemoryRepository` — returns the old events on the next `find_by_id`, and the next `save` publishes them again.
 
 ### `CommandBusBuilder`
 
@@ -191,16 +208,17 @@ await repo.save(account)
 - `.register(command_type, handler)` — wire handler on the underlying registry (last registration wins).
 - `.with_transaction(unit_of_work)` — add `TransactionalCommandBus`.
 - `.with_domain_event_coordination(event_bus)` — add `DomainEventCoordinatorCommandBus`.
-- `.use(middleware: Callable[[CommandBus], CommandBus])` — add custom middleware.
+- `.use(middleware: CommandBusMiddleware)` — add custom middleware; `CommandBusMiddleware` is `Callable[[CommandBus], CommandBus]` (exported from `seedwork.application`).
 - `.build() -> CommandBus` — return assembled bus.
-- Declaration order = stack order; first declared = outermost.
+- Declaration order = stack order; first declared = outermost. Declare `with_transaction` before `with_domain_event_coordination`, so domain event handlers run inside the transaction.
 
 ```python
 bus = (
     CommandBusBuilder(RegistryCommandBus())
     .register(OpenAccountCommand, OpenAccountHandler(repo))
     .register(DepositMoneyCommand, DepositMoneyHandler(repo))
-    .with_transaction(uow)
+    .with_transaction(unit_of_work)
+    .with_domain_event_coordination(event_bus)
     .build()
 )
 
@@ -211,7 +229,7 @@ result = await bus.dispatch(DepositMoneyCommand(account_id="acc-1", amount=50.0,
 
 - Constructor: `(registry: RegistryQueryBus)` — same rationale as `CommandBusBuilder`.
 - `.register(query_type, handler)` — wire handler.
-- `.use(middleware: Callable[[QueryBus], QueryBus])` — add custom middleware.
+- `.use(middleware: QueryBusMiddleware)` — add custom middleware; `QueryBusMiddleware` is `Callable[[QueryBus], QueryBus]`.
 - `.build() -> QueryBus` — return assembled bus.
 
 ```python
@@ -230,7 +248,7 @@ Implements the [transactional outbox pattern](https://microservices.io/patterns/
 
 - `IntegrationEventOutboxRecord` — frozen, keyword-only dataclass: `id`, `event: IntegrationEvent[Any]`, `status: OutboxStatus`, `attempts: int`, `created_at: datetime`, `last_error: str | None`, `published_at: datetime | None`.
 - `OutboxStatus` — `Literal["pending", "published", "failed"]`.
-- `IntegrationEventOutboxRepository` — Protocol: `save(event)`, `find_pending(limit=100) -> Sequence[IntegrationEventOutboxRecord]`, `mark_as_published(id)`, `mark_as_failed(id, error)`. Implement against your persistence layer; write it in the same transaction as the aggregate save.
+- `IntegrationEventOutboxRepository` — Protocol: `save(event)`, `find_pending(limit=100) -> Sequence[IntegrationEventOutboxRecord]`, `mark_as_published(id)`, `mark_as_failed(id, error)`. Implement against your persistence layer; `save` writes through the unit of work's session, so the record commits or rolls back with the aggregate. The publisher only calls `save`; atomicity is the repository's.
 - `OutboxIntegrationEventPublisher` — `IntegrationEventPublisher` implementation that writes to an `IntegrationEventOutboxRepository` instead of publishing directly — pair it with a separate relay/worker that reads `find_pending`, delivers, then calls `mark_as_published`/`mark_as_failed`.
 - `TaskOutboxRecord` / `TaskOutboxStatus` (`Literal["pending", "delivered", "failed"]`) / `TaskOutboxRepository` / `OutboxTaskScheduler` — the same pattern for `BackgroundTask` scheduling instead of integration events.
 
@@ -247,7 +265,7 @@ Exported from `seedwork.testing`, not the top-level `seedwork` package. For use 
 
 ### `InMemoryRepository[TId, TAggregate]` / `RepositorySpy`
 
-- Generic in-memory `Repository` implementation backed by a plain `dict`. Intended for use in tests and as a starting point for proof-of-concept implementations.
+- Generic in-memory `Repository` implementation backed by a plain `dict`. Intended for handler unit tests. It stores the aggregate as saved, `domain_events` included, so behind `DomainEventPublishingRepository` the next command re-publishes them; a composition root needs a repository that stores state only (see `examples/bank_account/infrastructure/in_memory_bank_account_repository.py`).
 - Satisfies the `Repository[TId, TAggregate]` Protocol structurally — no inheritance declaration needed.
 - All three `Repository` methods (`find_by_id`, `save`, `delete_by_id`) are `async` and match the contract exactly. Adds `all` (a `Sequence[TAggregate]` snapshot of the store) and `reset()`.
 

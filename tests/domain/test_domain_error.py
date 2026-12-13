@@ -1,5 +1,6 @@
 import pytest
-from bank_account.domain.errors import AccountNotFoundError, InsufficientFundsError
+from bank_account.domain.errors.account_not_found_error import AccountNotFoundError
+from bank_account.domain.errors.insufficient_funds_error import InsufficientFundsError
 
 from seedwork.domain.domain_error import DomainError
 

@@ -1,7 +1,9 @@
+from __future__ import annotations
+
 from bank_account.application.withdraw_money.withdraw_money_command import WithdrawMoneyCommand
 from bank_account.domain.bank_account_id import BankAccountId
 from bank_account.domain.bank_account_repository import BankAccountRepository
-from bank_account.domain.errors import AccountNotFoundError
+from bank_account.domain.errors.account_not_found_error import AccountNotFoundError
 from bank_account.domain.money import Money
 
 from seedwork.application.commands import CommandHandler

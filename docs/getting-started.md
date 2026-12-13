@@ -1,6 +1,6 @@
 # Getting Started
 
-This guide walks through building a minimal bounded context with python-seedwork. The running example is a bank account domain that can open accounts, deposit money, and read the balance. For a more complete bank account example, see [`docs/examples/bank_account/`](examples/bank_account/).
+This guide walks through building a minimal bounded context with python-seedwork. The running example is a bank account domain that can open accounts, deposit money, and read the balance. For a more complete bank account example, see [`examples/bank_account/`](examples/bank_account/).
 
 ## 1. Install
 
@@ -47,7 +47,7 @@ Money(amount=10.0, currency="EUR") == Money(amount=20.0, currency="EUR")  # Fals
 
 ## 3. Define domain errors
 
-Always subclass `DomainError` with a named class. The `code` string is used for machine-readable error identification at the API boundary.
+Always subclass `DomainError` with a named class. The `code` string is used for machine-readable error identification at the API boundary. In a project, each error goes in its own module under `domain/errors/` (as in the example); this guide keeps them inline.
 
 ```python
 from seedwork.domain import DomainError
@@ -172,16 +172,22 @@ class BankAccount(AggregateRoot[BankAccountId]):
 Repository interfaces live in the domain layer. Implementations live in infrastructure.
 
 ```python
+from typing import Protocol
+
 from seedwork.domain import Repository
 
 
-class BankAccountRepository(Repository[BankAccountId, BankAccount]):
-    ...
+class BankAccountRepository(Repository[BankAccountId, BankAccount], Protocol):
+    pass
 ```
+
+Keep `Protocol` in the bases: without it the port becomes a plain class, and an adapter that doesn't inherit from it no longer satisfies it for the type checker.
 
 ## 7. Define commands and handlers
 
 Commands represent write intentions. The handler's job is orchestration only: load the aggregate, call the domain method, save the returned instance. `CommandHandler` is a structural `Protocol` — the method must be named `handle`.
+
+A command can check its input shape in `__post_init__` and raise `ValidationErrors`; that happens when the entry point builds the command, before the bus, so the entry point handles it (see `examples/bank_account/application/open_account/open_account_command.py`).
 
 ```python
 from dataclasses import dataclass
@@ -248,38 +254,68 @@ class GetBalanceHandler(QueryHandler[GetBalanceQuery, BalanceResponse]):
 
 ## 9. Wire the buses
 
-Use the builders to assemble the bus stack at the composition root. Both builders take the underlying registry — `RegistryCommandBus` / `RegistryQueryBus` — as a constructor argument. Wrap the repository with `DomainEventPublishingRepository` so events are published transparently after every `save`. `InMemoryRepository` lives in `seedwork.testing` — it's meant for tests and prototyping, not production code.
+Assemble the bus stack in a composition root, outside the layers. Both builders take the underlying registry — `RegistryCommandBus` / `RegistryQueryBus` — as a constructor argument. Wrap the repository with `DomainEventPublishingRepository` so the aggregate's events go to the `DeferredDomainEventBus` after every `save`, and declare `with_domain_event_coordination` so the bus delivers them to their handlers once the command succeeds — without it, handlers never run.
+
+The repository below is in memory, for the walkthrough. It stores the aggregate without its `domain_events` (through `reconstitute`), as a database row would; an aggregate stored with them would publish them again on the next command.
 
 ```python
 from seedwork.infrastructure import (
     CommandBusBuilder,
+    DeferredDomainEventBus,
     DomainEventPublishingRepository,
     QueryBusBuilder,
     RegistryCommandBus,
     RegistryQueryBus,
 )
-from seedwork.testing import InMemoryRepository
 
-# Write side — InMemoryRepository is useful for tests and prototyping
-repo: InMemoryRepository[BankAccountId, BankAccount] = InMemoryRepository()
-publishing_repo = DomainEventPublishingRepository(repo, my_event_bus)
 
+class InMemoryBankAccountRepository(BankAccountRepository, BankAccountReadRepository):
+    def __init__(self) -> None:
+        self._accounts: dict[BankAccountId, BankAccount] = {}
+
+    async def find_by_id(self, entity_id: BankAccountId) -> BankAccount | None:
+        return self._accounts.get(entity_id)
+
+    async def save(self, aggregate: BankAccount) -> None:
+        self._accounts[aggregate.id] = BankAccount.reconstitute(
+            id=aggregate.id, balance=aggregate.balance
+        )
+
+    async def delete_by_id(self, entity_id: BankAccountId) -> None:
+        self._accounts.pop(entity_id, None)
+
+    async def find_balance(self, account_id: str) -> BalanceResponse | None:
+        account = self._accounts.get(BankAccountId(account_id))
+        if account is None:
+            return None
+        return BalanceResponse(
+            account_id=account_id,
+            balance=account.balance.amount,
+            currency=account.balance.currency,
+        )
+
+
+event_bus = DeferredDomainEventBus()
+repository = InMemoryBankAccountRepository()
+publishing_repository = DomainEventPublishingRepository(repository, event_bus)
+
+# Write side
 command_bus = (
     CommandBusBuilder(RegistryCommandBus())
-    .register(DepositMoneyCommand, DepositMoneyHandler(publishing_repo))
-    .with_transaction(uow)
+    .register(DepositMoneyCommand, DepositMoneyHandler(publishing_repository))
+    .with_domain_event_coordination(event_bus)
     .build()
 )
 
 # Read side
 query_bus = (
     QueryBusBuilder(RegistryQueryBus())
-    .register(GetBalanceQuery, GetBalanceHandler(read_repo))
+    .register(GetBalanceQuery, GetBalanceHandler(repository))
     .build()
 )
 ```
 
-`my_event_bus` must satisfy `DomainEventBusPublisher` (`async def publish(events) -> None`) — `DomainEventPublishingRepository` awaits it, so a synchronous implementation fails at runtime. See [Component Reference](component-reference.md#domaineventbus-family) for the full domain-event coordination story — pairing `DeferredDomainEventBus` with `CommandBusBuilder.with_domain_event_coordination` so events only dispatch after a command succeeds.
+Subscribe domain event handlers on the same bus: `event_bus.subscribe(MoneyDeposited, handler)`. With a database, add `.with_transaction(unit_of_work)` before `.with_domain_event_coordination(...)` so the handlers run inside the transaction; `examples/bank_account/composition_root.py` and `infrastructure/in_memory_unit_of_work.py` show the full stack.
 
 ## 10. Dispatch
 
@@ -301,6 +337,6 @@ if balance is None:
 
 ## Next steps
 
-- [`docs/examples/bank_account/`](examples/bank_account/) — complete, self-contained bounded context exercising every building block.
+- [`docs/examples/bank_account/`](examples/bank_account/) — complete, tested bounded context: domain, application, in-memory infrastructure (repository and unit of work), the composition root and tests.
 - [Component Reference](component-reference.md) — detailed documentation on every class and protocol.
 - [Coding Standards](coding-standards.md) — conventions aligned with DDD and Clean Architecture.

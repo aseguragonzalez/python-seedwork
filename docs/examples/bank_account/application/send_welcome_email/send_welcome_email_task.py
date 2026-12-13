@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar, TypedDict
-from uuid import uuid4
 
 from bank_account.application.request_context import correlation_id as _correlation_id
 
@@ -16,13 +15,13 @@ class SendWelcomeEmailTaskPayload(TypedDict):
 
 
 class SendWelcomeEmailTask(BaseBackgroundTask[SendWelcomeEmailTaskPayload]):
-    TYPE: ClassVar[str] = "send_welcome_email"
+    TYPE: ClassVar[str] = "bank-account.send-welcome-email"
 
     @classmethod
     def from_domain_event(cls, event: AccountOpened) -> SendWelcomeEmailTask:
         return cls(
             type=cls.TYPE,
             payload={"account_id": event.aggregate_id},
-            correlation_id=_correlation_id.get(str(uuid4())),
+            correlation_id=_correlation_id.get(),
             causation_id=event.id,
         )

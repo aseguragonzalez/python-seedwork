@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from bank_account.application.account_opened_domain_event_handler import (
     AccountOpenedDomainEventHandler,
 )
@@ -59,7 +61,7 @@ async def test_compose_open_account_schedules_welcome_email_task() -> None:
 
     assert len(scheduler.scheduled) == 1
     task = scheduler.scheduled[0]
-    assert task.type == "send_welcome_email"
+    assert task.type == "bank-account.send-welcome-email"
     assert task.payload["account_id"] == "acc-1"
 
     await scheduler.execute_scheduled()

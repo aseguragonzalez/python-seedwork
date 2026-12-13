@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 
 import pytest
-from bank_account.domain.errors import InsufficientFundsError
+from bank_account.domain.errors.insufficient_funds_error import InsufficientFundsError
 
 from seedwork.application.commands import Command, CommandHandler
 from seedwork.infrastructure.registry_command_bus import RegistryCommandBus

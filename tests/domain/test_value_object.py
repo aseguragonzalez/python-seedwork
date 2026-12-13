@@ -2,7 +2,9 @@ from dataclasses import FrozenInstanceError, dataclass
 from datetime import UTC, datetime
 
 import pytest
-from bank_account.domain.money import EmptyCurrencyError, Money, NegativeAmountError
+from bank_account.domain.errors.empty_currency_error import EmptyCurrencyError
+from bank_account.domain.errors.negative_amount_error import NegativeAmountError
+from bank_account.domain.money import Money
 
 from seedwork.domain.value_object import ValueObject
 

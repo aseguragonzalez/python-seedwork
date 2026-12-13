@@ -27,6 +27,7 @@ Domain ← Application ← Infrastructure
 
 - Import infrastructure types from application or domain.
 - Let framework annotations or database types leak into domain objects.
+- Re-export a layer's modules from its `__init__.py`. It imports every module it names whenever any one of them is imported; import from the defining module instead. (A library's public API packages, such as `seedwork` and `seedwork.testing`, are its exports, not layer re-exports.)
 
 ---
 
@@ -253,7 +254,7 @@ The Unit of Work defines the **transaction boundary** for a command execution.
 #### Key points
 
 - Wraps the entire command handler execution: aggregate load, domain method call, save, domain event dispatch — all inside one transaction.
-- On commit: all changes persist and domain event handlers execute.
+- Domain event handlers execute before the commit, inside the transaction; on commit all changes persist, theirs included.
 - On rollback: no state persisted, no events published.
 - If the command handler raises `DomainError`, the bus converts it to `Result.failed()`, domain events are discarded, and the transaction rolls back — any write the handler made before the rejection is not persisted. The caller still receives the failed `Result`, not an exception.
 - The transaction boundary is the command. Never let a transaction span multiple commands.
@@ -266,7 +267,7 @@ The Unit of Work defines the **transaction boundary** for a command execution.
 #### Don't
 
 - Open a transaction manually in a handler.
-- Span a transaction across multiple aggregate roots or multiple commands.
+- Span a transaction across multiple commands. (Domain event handlers may change other aggregates of the same module inside the command's transaction.)
 
 ---
 
@@ -293,7 +294,11 @@ Two outbound ports at the application layer manage **eventual side effects**:
 
 #### Do
 
-- Call `IntegrationEventPublisher.publish` and `TaskScheduler.schedule` from command handlers or domain event handlers — never from the domain layer.
+- Write integration events and tasks to the outbox inside the command's transaction. Nothing is promoted automatically: a domain event leaves the module only when a handler translates it.
+- When the command changes an aggregate, the domain event handler that reacts to that aggregate's domain event publishes the integration event or schedules the task.
+- When the command changes no aggregate (a stateless request such as sending a password reset email, an erasure that deletes the aggregate, a fan-out that splits work into tasks), the command handler publishes or schedules directly.
+- Route every side effect outside the database through a background task, so it happens only after commit.
+- Never call either port from the domain layer.
 
 #### Don't
 
@@ -366,7 +371,7 @@ sequenceDiagram
     participant IEP as IntegrationEventPublisher
     participant TS as TaskScheduler
 
-    Note over API: create command<br/>(domain values validated in __post_init__)
+    Note over API: create command<br/>(input shape checked in __post_init__)
     API->>Bus: dispatch(command)
     Note over Bus: 1. begin transaction
     Bus->>Handler: handle(command)
@@ -399,7 +404,7 @@ sequenceDiagram
     participant Handler as QueryHandler
     participant ReadRepo as ReadRepository
 
-    Note over API: create query<br/>(domain values validated in __post_init__)
+    Note over API: create query<br/>(input shape checked in __post_init__)
     API->>Bus: ask(query)
     Bus->>Handler: handle(query)
     Handler->>ReadRepo: find projection
@@ -423,7 +428,7 @@ A domain event is an **in-process fact within the same bounded context**.
 | **Scope** | In-process, same bounded context |
 | **Consistency** | Strong — synchronous, within the same transaction |
 | **Delivery** | Guaranteed — in-process method call |
-| **Audience** | Other aggregates within the same bounded context |
+| **Audience** | Handlers in the same module (bounded context) |
 
 #### Key points
 
@@ -431,6 +436,8 @@ A domain event is an **in-process fact within the same bounded context**.
 - Handlers run within the same transaction as the command — if the transaction rolls back, their effects are not persisted.
 - The `DomainEventPublishingRepository` decorator publishes events automatically after `save`. Handlers are unaware of the publishing mechanism.
 - The deferred bus (`DeferredDomainEventBus`) buffers events and dispatches them after the command handler completes but before the transaction commits. Idempotent by event ID — saving the same aggregate twice in one transaction does not duplicate events. The buffer is isolated per `contextvars` context, so one `DeferredDomainEventBus` instance is safe to share across concurrent invocations (e.g. a process-level singleton in a serverless function).
+- A domain event handler may load and change another aggregate of the same module, in the same transaction. To reach another module, it publishes an integration event; it never changes another module's aggregate.
+- The aggregates it saves raise further domain events. Today `DeferredDomainEventBus` does not dispatch them in the same command (see the component reference); dispatching them in further rounds is tracked in [python-seedwork#139](https://github.com/aseguragonzalez/python-seedwork/issues/139).
 
 #### Do
 
@@ -463,9 +470,9 @@ An integration event is a **public notification that something relevant happened
 
 #### Do
 
-- Publish integration events from domain event handlers (reacting to a domain fact).
+- Publish integration events from the domain event handler that reacts to the changed aggregate, or from the command handler when the command changes no aggregate (see 3.4).
 - Version integration events from day one. Even `v1` is a version.
-- Include `correlation_id` from the originating command.
+- Include the `correlation_id` of the execution context (set at the entry point) and the triggering domain event's `id` as `causation_id`.
 
 #### Don't
 
@@ -513,11 +520,14 @@ Did something meaningful happen in the domain?
     │
     ├── Does another bounded context need to know?
     │   └── YES → Also publish an Integration Event
-    │              (from a DomainEventHandler)
+    │              (from the DomainEventHandler)
     │
     └── Does work need to happen asynchronously within this service?
         └── YES → Schedule a Background Task
-                   (from a DomainEventHandler)
+                   (from the DomainEventHandler)
+
+No aggregate changed (stateless request, erasure, fan-out)?
+└── The command handler publishes or schedules directly (see 3.4)
 ```
 
 #### Concrete examples
@@ -535,11 +545,11 @@ Did something meaningful happen in the domain?
 
 ### 4.5 Cross-cutting Concerns
 
-**Naming** — all three use past tense and business language. The name must be meaningful to a non-technical stakeholder without explanation.
+**Naming** — all three use business language that a non-technical stakeholder understands without explanation. Domain and integration events are facts, so they use the past tense (`AccountOpened`); a background task is an instruction to do work, so it is imperative (`SendWelcomeEmailTask`, type `bank-account.send-welcome-email`).
 
 **Idempotency** — at-least-once delivery is the default. Every domain event handler, integration event consumer, and task handler must handle duplicates. Use the event/task `id` as the deduplication key.
 
-**Traceability** — propagate `correlation_id` from the originating command through every downstream event and task. Use `causation_id` to record the ID of the event or command that directly caused this one. These two fields are what make distributed traces reconstructable.
+**Traceability** — the entry point sets `correlation_id` in the execution context, and every integration event and task created in that chain reads it from there (commands and domain events carry no tracing fields). Use `causation_id` to record the `id` of the event or task that directly caused this one. These two fields are what make distributed traces reconstructable.
 
 ---
 

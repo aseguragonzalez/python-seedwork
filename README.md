@@ -20,11 +20,12 @@ DDD and Hexagonal Architecture building blocks for Python.
 
 | Layer | Package | Components |
 |---|---|---|
-| Domain | `seedwork.domain` | `Entity`, `AggregateRoot`, `ValueObject`, `DomainEvent`, `DomainEventRecord`, `DomainError`, `Repository`, `UnitOfWork` |
-| Application | `seedwork.application` | `Command`, `Query[TResult]`, `CommandHandler`, `QueryHandler`, `CommandBus`, `QueryBus`, `Result`, `DomainEventBusPublisher`, `DomainEventBusSubscriber`, `DomainEventBus`, `DomainEventHandler`, `BaseIntegrationEvent[TPayload]`, `IntegrationEvent[TPayload]`, `IntegrationEventPublisher`, `IntegrationEventHandler`, `BackgroundTask[TPayload]`, `TaskScheduler` |
-| Infrastructure | `seedwork.infrastructure` | `RegistryCommandBus`, `RegistryQueryBus`, `TransactionalCommandBus`, `DomainEventCoordinatorCommandBus`, `CommandBusBuilder`, `QueryBusBuilder`, `DeferredDomainEventBus`, `DomainEventPublishingRepository`, `InMemoryRepository` |
+| Domain | `seedwork.domain` | `Entity`, `NullEntityIdError`, `AggregateRoot`, `ValueObject`, `DomainEvent`, `BaseDomainEvent[TPayload]`, `DomainError`, `Repository`, `UnitOfWork` |
+| Application | `seedwork.application` | `Command`, `CommandHandler`, `CommandBus`, `CommandBusMiddleware`, `Result`, `ResultError`, `Query[TResult]`, `QueryHandler`, `QueryBus`, `QueryBusMiddleware`, `DomainEventBusPublisher`, `DomainEventBusSubscriber`, `DomainEventBus`, `DomainEventHandler`, `BaseIntegrationEvent[TPayload]`, `IntegrationEvent[TPayload]`, `IntegrationEventPublisher`, `IntegrationEventHandler`, `BackgroundTask[TPayload]`, `BaseBackgroundTask[TPayload]`, `TaskScheduler`, `TaskHandler`, `ValidationErrors`, `ValidationErrorDetail` |
+| Infrastructure | `seedwork.infrastructure` | `RegistryCommandBus`, `RegistryQueryBus`, `TransactionalCommandBus`, `DomainEventCoordinatorCommandBus`, `CommandBusBuilder`, `QueryBusBuilder`, `DeferredDomainEventBus`, `DomainEventPublishingRepository`, `OutboxIntegrationEventPublisher`, `IntegrationEventOutboxRepository`, `IntegrationEventOutboxRecord`, `OutboxStatus`, `OutboxTaskScheduler`, `TaskOutboxRepository`, `TaskOutboxRecord`, `TaskOutboxStatus` |
+| Testing | `seedwork.testing` | `InMemoryRepository`, `InMemoryIntegrationEventPublisher`, `InMemoryTaskScheduler`, `InMemoryIntegrationEventOutboxRepository`, `InMemoryTaskOutboxRepository` and their `*Spy` protocols — for tests only |
 
-All components are also re-exported from the top-level `seedwork` package.
+All components except the testing layer are also re-exported from the top-level `seedwork` package.
 
 ## Installation
 
@@ -41,6 +42,8 @@ Comprehensive guides are available in the [`docs/`](docs/) directory:
 - [Getting Started](docs/getting-started.md)
 - [Component Reference](docs/component-reference.md)
 - [Coding Standards](docs/coding-standards.md)
+- [Best Practices](docs/best-practices.md)
+- [Architecture](docs/architecture.md)
 
 A complete [Bank Account example](docs/examples/bank_account/) demonstrates all patterns end-to-end.
 

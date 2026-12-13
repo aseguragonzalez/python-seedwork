@@ -3,7 +3,7 @@ from bank_account.application.deposit_money.deposit_money_command import Deposit
 from bank_account.application.deposit_money.deposit_money_handler import DepositMoneyHandler
 from bank_account.domain.bank_account import BankAccount
 from bank_account.domain.bank_account_id import BankAccountId
-from bank_account.domain.errors import AccountNotFoundError
+from bank_account.domain.errors.account_not_found_error import AccountNotFoundError
 from bank_account.domain.money import Money
 from bank_account.domain.user_id import UserId
 

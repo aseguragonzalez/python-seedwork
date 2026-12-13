@@ -1,18 +1,22 @@
+from __future__ import annotations
+
 import pytest
 from bank_account.application.withdraw_money.withdraw_money_command import WithdrawMoneyCommand
 from bank_account.application.withdraw_money.withdraw_money_handler import WithdrawMoneyHandler
 from bank_account.domain.bank_account import BankAccount
 from bank_account.domain.bank_account_id import BankAccountId
-from bank_account.domain.errors import AccountNotFoundError, InsufficientFundsError
+from bank_account.domain.errors.account_not_found_error import AccountNotFoundError
+from bank_account.domain.errors.insufficient_funds_error import InsufficientFundsError
 from bank_account.domain.money import Money
 from bank_account.domain.user_id import UserId
 from bank_account.infrastructure.in_memory_bank_account_repository import (
     InMemoryBankAccountRepository,
 )
+from bank_account.infrastructure.in_memory_unit_of_work import InMemoryUnitOfWork
 
 
 async def test_withdraw_decreases_balance() -> None:
-    repo = InMemoryBankAccountRepository()
+    repo = InMemoryBankAccountRepository(InMemoryUnitOfWork())
     account = BankAccount.open(
         id=BankAccountId("acc-1"),
         owner_id=UserId("user-1"),
@@ -29,7 +33,7 @@ async def test_withdraw_decreases_balance() -> None:
 
 
 async def test_withdraw_on_nonexistent_account_raises() -> None:
-    repo = InMemoryBankAccountRepository()
+    repo = InMemoryBankAccountRepository(InMemoryUnitOfWork())
     handler = WithdrawMoneyHandler(repo)
 
     with pytest.raises(AccountNotFoundError):
@@ -37,7 +41,7 @@ async def test_withdraw_on_nonexistent_account_raises() -> None:
 
 
 async def test_withdraw_insufficient_funds_raises() -> None:
-    repo = InMemoryBankAccountRepository()
+    repo = InMemoryBankAccountRepository(InMemoryUnitOfWork())
     account = BankAccount.open(
         id=BankAccountId("acc-1"),
         owner_id=UserId("user-1"),
