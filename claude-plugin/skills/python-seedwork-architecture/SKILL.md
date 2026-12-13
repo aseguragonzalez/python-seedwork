@@ -54,8 +54,14 @@ Wiring a command bus with `CommandBusBuilder`: the first declared step is the ou
 the outbox writes they make, run inside the transaction, before the commit.
 
 Adding a domain event handler: subscribe it on the `DeferredDomainEventBus` in the composition root, the same instance
-the `DomainEventPublishingRepository` publishes into and the coordination step dispatches. Domain event handlers are
-the only place that publishes integration events and schedules background tasks; command handlers never do.
+the `DomainEventPublishingRepository` publishes into and the coordination step dispatches.
+
+What leaves the module: integration events and tasks are written to the outbox inside the command's transaction, and
+a domain event leaves only when a handler translates it. When the command changes an aggregate, the domain event
+handler reacting to that aggregate's event publishes or schedules; when it changes none (stateless request, erasure,
+fan-out into tasks), the command handler does it directly. Side effects outside the database always go through a task.
+A domain event handler may change another aggregate of the same module in the same transaction; another module is
+reached only through an integration event (coding-standards "DomainEventHandler").
 
 Correlation ID: the entry point (HTTP handler, subscriber, worker, cron) sets the `correlation_id` `ContextVar` once
 per operation, from the incoming ID or a new one; integration events and tasks read it with `get()` and no fallback.
@@ -73,7 +79,8 @@ per operation, from the incoming ID or a new one; integration events and tasks r
 - The event buffer is per `contextvars` context: events published from a child task (`asyncio.gather`,
   `create_task`) never reach the parent's buffer. Events raised while handlers run (a domain event handler that saves
   an aggregate) are not dispatched in the same command: they stay buffered, and the next command in that task delivers
-  them inside its own transaction, or discards them if it fails (issue #139 tracks dispatching them in rounds).
+  them inside its own transaction, or discards them if it fails. Dispatching them in further rounds within the same
+  command is tracked in #139.
 - Entities, aggregates and value objects validate in `validate()`, which the base `__post_init__` calls; an override
   of `__post_init__` that doesn't call `super().__post_init__()` skips it and the null-`id` guard. `Command` and `Query` have no hook: they check input in
   `__post_init__` and raise `ValidationErrors`.
