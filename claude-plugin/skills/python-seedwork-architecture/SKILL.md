@@ -80,7 +80,7 @@ per operation, from the incoming ID or a new one; integration events and tasks r
   `create_task`) never reach the parent's buffer. Events raised while handlers run (a domain event handler that saves
   an aggregate) are not dispatched in the same command: they stay buffered, and the next command in that task delivers
   them inside its own transaction, or discards them if it fails. Dispatching them in further rounds within the same
-  command is tracked in #139.
+  command is tracked in <https://github.com/aseguragonzalez/python-seedwork/issues/139>.
 - Entities, aggregates and value objects validate in `validate()`, which the base `__post_init__` calls; an override
   of `__post_init__` that doesn't call `super().__post_init__()` skips it and the null-`id` guard. `Command` and `Query` have no hook: they check input in
   `__post_init__` and raise `ValidationErrors`.
