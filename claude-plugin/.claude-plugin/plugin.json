@@ -1,0 +1,11 @@
+{
+  "name": "python-seedwork",
+  "version": "0.1.0",
+  "description": "Points Claude to the python-seedwork guides and example shipped in the installed package when it adds commands, queries, events, tasks or repositories",
+  "author": {
+    "name": "aseguragonzalez"
+  },
+  "homepage": "https://github.com/aseguragonzalez/python-seedwork",
+  "repository": "https://github.com/aseguragonzalez/python-seedwork",
+  "license": "MIT"
+}

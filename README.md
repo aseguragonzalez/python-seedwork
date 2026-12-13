@@ -47,6 +47,33 @@ Comprehensive guides are available in the [`docs/`](docs/) directory:
 
 A complete [Bank Account example](docs/examples/bank_account/) demonstrates all patterns end-to-end.
 
+## Claude Code plugin
+
+This repository is also a Claude Code plugin marketplace. Its `python-seedwork` plugin adds a skill that tells Claude which of the guides and example files shipped in the installed package (`site-packages/seedwork/docs/`) to read when it adds a command, query, event, task or repository, including in a repository with no code yet.
+
+A product repository declares it in its committed `.claude/settings.json`:
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "python-seedwork": {
+      "source": { "source": "github", "repo": "aseguragonzalez/python-seedwork" }
+    }
+  },
+  "enabledPlugins": {
+    "python-seedwork@python-seedwork": true
+  }
+}
+```
+
+The settings apply once the folder is trusted. Each clone installs the plugin once:
+
+```bash
+claude plugin install python-seedwork@python-seedwork --scope project
+```
+
+The skill reads the docs from the installed package, so they match the version the repository depends on. Its eval suite is in `claude-plugin/evals/` (`claude plugin eval ./claude-plugin --scaffold --allow-tools Write Edit`; it runs each case with and without the plugin).
+
 ## Requirements
 
 Python 3.12+, [uv](https://github.com/astral-sh/uv)
