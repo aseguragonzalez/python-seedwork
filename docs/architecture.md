@@ -111,7 +111,7 @@ The database is the **primary store and the outbox**. Both live in the same data
 #### Don't
 
 - Write to the outbox outside of the command transaction.
-- Share a transaction across multiple commands or aggregate roots.
+- Share a transaction across multiple commands.
 
 ---
 

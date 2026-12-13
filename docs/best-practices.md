@@ -267,7 +267,7 @@ The Unit of Work defines the **transaction boundary** for a command execution.
 #### Don't
 
 - Open a transaction manually in a handler.
-- Span a transaction across multiple aggregate roots or multiple commands.
+- Span a transaction across multiple commands. (Domain event handlers may change other aggregates of the same module inside the command's transaction.)
 
 ---
 
@@ -437,7 +437,7 @@ A domain event is an **in-process fact within the same bounded context**.
 - The `DomainEventPublishingRepository` decorator publishes events automatically after `save`. Handlers are unaware of the publishing mechanism.
 - The deferred bus (`DeferredDomainEventBus`) buffers events and dispatches them after the command handler completes but before the transaction commits. Idempotent by event ID — saving the same aggregate twice in one transaction does not duplicate events. The buffer is isolated per `contextvars` context, so one `DeferredDomainEventBus` instance is safe to share across concurrent invocations (e.g. a process-level singleton in a serverless function).
 - A domain event handler may load and change another aggregate of the same module, in the same transaction. To reach another module, it publishes an integration event; it never changes another module's aggregate.
-- The aggregates it saves raise further domain events. Today `DeferredDomainEventBus` does not dispatch them in the same command (see the component reference); dispatching them in further rounds is tracked in #139.
+- The aggregates it saves raise further domain events. Today `DeferredDomainEventBus` does not dispatch them in the same command (see the component reference); dispatching them in further rounds is tracked in [python-seedwork#139](https://github.com/aseguragonzalez/python-seedwork/issues/139).
 
 #### Do
 

@@ -605,6 +605,8 @@ from contextvars import ContextVar
 correlation_id: ContextVar[str] = ContextVar("correlation_id")  # no default
 
 # Entry point (API controller, subscriber, worker, cron), once per operation
+from uuid import uuid4
+
 correlation_id.set(incoming_correlation_id or str(uuid4()))
 ```
 
@@ -663,7 +665,7 @@ Integration events and background tasks are always written to the outbox inside 
 
 - A domain event handler may load and change another aggregate of the same module, in the same transaction, through that aggregate's repository.
 - To reach another module, publish an integration event; never change another module's aggregate.
-- The aggregates it saves raise further domain events. The current `DeferredDomainEventBus.dispatch()` delivers only the events buffered when it started, so those wait for the next command in that context; dispatching them in further rounds within the same command is tracked in #139.
+- The aggregates it saves raise further domain events. The current `DeferredDomainEventBus.dispatch()` delivers only the events buffered when it started, so those wait for the next command in that context; dispatching them in further rounds within the same command is tracked in [python-seedwork#139](https://github.com/aseguragonzalez/python-seedwork/issues/139).
 
 #### Don't
 
