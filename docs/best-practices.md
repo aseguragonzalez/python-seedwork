@@ -505,7 +505,7 @@ A background task is **deferred work within the same service**.
 
 #### Do
 
-- Include `correlation_id` (and `causation_id` when applicable) in every task.
+- Include `correlation_id` in every task, and `causation_id` (the domain event's `id`) when a domain event handler schedules it; `None` when the command handler does.
 - Design `TaskHandler` implementations to be idempotent by task ID.
 
 #### Don't
@@ -554,7 +554,7 @@ Never invent a domain event to get a task scheduled or an integration event publ
 
 **Idempotency** — at-least-once delivery is the default. Every domain event handler, integration event consumer, and task handler must handle duplicates. Use the event/task `id` as the deduplication key.
 
-**Traceability** — the entry point sets `correlation_id` in the execution context, and every integration event and task created in that chain reads it from there (commands and domain events carry no tracing fields). Use `causation_id` to record the `id` of the event or task that directly caused this one. These two fields are what make distributed traces reconstructable.
+**Traceability** — the entry point sets `correlation_id` in the execution context, and every integration event and task created in that chain reads it from there (commands and domain events carry no tracing fields). Use `causation_id` to record the `id` of the event or task that directly caused this one; it is `None` for a task the command handler schedules as part of the use case. These two fields are what make distributed traces reconstructable.
 
 ---
 

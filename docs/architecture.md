@@ -433,6 +433,7 @@ Only `IntegrationEvent` and `BackgroundTask` carry these fields. Commands have n
 Entry point: HTTP request, incoming integration event, webhook, cron tick
   sets correlation_id = X in the execution context
   └── Command dispatched                       (no tracing fields)
+        ├── BackgroundTask scheduled by the command handler  (correlation_id = X, causation_id = None)
         └── DomainEvent emitted                (id = E; no tracing fields)
               ├── IntegrationEvent published   (correlation_id = X, causation_id = E)
               └── BackgroundTask scheduled     (correlation_id = X, causation_id = E)
@@ -442,7 +443,7 @@ Entry point: HTTP request, incoming integration event, webhook, cron tick
 
 - The entry point sets `correlation_id` once: from the incoming request's trace or correlation header, from the incoming integration event's `correlation_id`, or a new ID when there is no parent (a cron tick).
 - Every integration event and task created during the operation reads `correlation_id` from the execution context — it never changes within a chain.
-- `causation_id` is the `id` of the immediate parent: the domain event that a `DomainEventHandler` reacts to, or the incoming event an entry point handles.
+- `causation_id` is the `id` of the immediate parent when there is one: the domain event that a `DomainEventHandler` reacts to, or the incoming event an entry point handles. A task the command handler schedules as part of the use case has no parent event: `causation_id` is `None`.
 - An integration event built from a domain event reuses its `aggregate_id` and, when the fact's time matters to consumers, its `occurred_at`.
 
 ### 4.3 Fields
@@ -471,7 +472,7 @@ There is no `source` field: the `type` namespace names the emitting context, and
 #### Don't
 
 - Generate a new `correlation_id` mid-chain.
-- Omit `causation_id` — without it, the causal graph is incomplete.
+- Omit `causation_id` when there is a parent event — without it, the causal graph is incomplete.
 
 ---
 

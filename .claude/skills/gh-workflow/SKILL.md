@@ -90,7 +90,8 @@ habit — and remember only the **PR title** matters here, since the repo squash
 | `src/seedwork/` behaviour (bug fix) | `fix:` | patch |
 | `src/seedwork/` behaviour (new capability) | `feat:` | minor |
 | `src/seedwork/` breaking change (renamed public class, required param added, return type changed, etc.) | `fix!:` / `feat!:` + `BREAKING CHANGE:` footer | major |
-| `docs/`, `docs/examples/`, README, `CLAUDE.md` only | `docs:` | none |
+| Shipped docs: `docs/*.md` guides, `docs/examples/bank_account/` (in the wheel since 1.1.3) | `fix:` | patch |
+| README, `CLAUDE.md`, other unshipped docs only | `docs:` | none |
 | `.github/workflows/`, CI/pipeline files | `ci:` | none |
 | `Makefile`, `pyproject.toml` build config, `.claude/` tooling | `chore:` / `build:` | none |
 | Refactor with no behaviour change | `refactor:` | none |
