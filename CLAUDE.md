@@ -12,7 +12,7 @@ may have no usable host toolchain. `git` and `gh` run on the host.
 - `make install` once per container: `postCreateCommand` only runs `uv sync`, so the pre-commit and commit-msg hooks
   aren't installed until then.
 - `make check` is not all of CI: CI also runs `ruff format --check src tests docs/examples`. `make all` adds the
-  pre-commit hooks (ruff format, markdownlint, Conventional Commit messages).
+  pre-commit-stage hooks (ruff format, markdownlint); the Conventional Commit check runs only at `git commit`.
 - Tests also run `docs/examples/bank_account/tests`, and pyright covers `docs/examples`: a change to the example is
   checked like code.
 
