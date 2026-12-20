@@ -54,6 +54,14 @@ tag_format = "v{version}"
 commit_message = "chore: release v{version} [skip ci]"
 major_on_zero = false
 allow_zero_version = true
+# Keep uv.lock's own version in step with project.version: PSR commits files the build command
+# stages. The release workflow runs PSR's Docker action, which has no uv, so install it there.
+# The wheel itself is built later by `uv build` in .github/workflows/release.yml.
+build_command = """
+command -v uv >/dev/null || python -m pip install --quiet uv
+uv lock --upgrade-package "$PACKAGE_NAME"
+git add uv.lock
+"""
 
 [tool.semantic_release.branches.main]
 match = "main"
